@@ -1,0 +1,5 @@
+# O repositório guarda tudo com LF.
+* text=auto
+*.png binary
+*.ico binary
+*.jpg binary

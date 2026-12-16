@@ -1,0 +1,29 @@
+# Compilação
+build/
+out/
+dist/
+.gradle/
+local.properties
+*.apk
+*.aab
+
+# Chaves e segredos: nunca entram no repositório
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+.env
+
+# Editores e sistema
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Python (ferramentas/)
+__pycache__/
+*.pyc
+.venv/
