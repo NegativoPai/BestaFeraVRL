@@ -1,0 +1,76 @@
+name: Relatar um problema / Report a bug
+description: Algo travou, caiu ou não funcionou como deveria. / Something froze, crashed or didn't work as it should.
+labels: ["bug", "status: needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por relatar! Quanto mais detalhe da sua rede e do seu PC, mais rápido dá para achar o problema.
+        Thanks for reporting! The more detail about your network and PC, the faster the problem can be found.
+
+        **Falha de segurança não vai aqui**: use o relato privado da aba Security (veja o SECURITY.md).
+        **Security problems don't go here**: use private reporting in the Security tab (see SECURITY.md).
+  - type: textarea
+    id: oque
+    attributes:
+      label: O que aconteceu? / What happened?
+      description: E o que você esperava que acontecesse. / And what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: passos
+    attributes:
+      label: Como reproduzir / How to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: false
+  - type: input
+    id: versao
+    attributes:
+      label: Versão do BestaFera VRL / BestaFera VRL version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: oculos
+    attributes:
+      label: Óculos e versão do sistema dele / Headset and its OS version
+      placeholder: "Quest 2, v..."
+    validations:
+      required: true
+  - type: input
+    id: pc
+    attributes:
+      label: PC (Windows, placa de vídeo, driver) / PC (Windows, GPU, driver)
+      placeholder: "Windows 11, RTX 3060, driver 5xx.xx"
+    validations:
+      required: true
+  - type: dropdown
+    id: rede
+    attributes:
+      label: Conexão / Connection
+      options:
+        - Wi-Fi 5 GHz
+        - Wi-Fi 6/6E
+        - Wi-Fi 2,4 GHz
+        - Cabo USB / USB cable
+        - Outra / Other
+    validations:
+      required: true
+  - type: textarea
+    id: rede-detalhe
+    attributes:
+      label: Detalhes da rede / Network details
+      description: PC no cabo ou no Wi-Fi? Distância do roteador? Modelo do roteador, se souber. / Is the PC wired or on Wi-Fi? Distance to the router? Router model, if you know it.
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Cole o trecho do log perto do erro. Confira antes se não tem nada pessoal nele. / Paste the part of the log near the error. Check first that it has nothing personal in it.
+      render: text
+    validations:
+      required: false

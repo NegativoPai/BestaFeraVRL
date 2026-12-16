@@ -12,3 +12,5 @@ Cores: `#E8EAED` (símbolo), `#2A2E35` (placa), `#4EA8DE` (traço do meio e "VRL
 
 Os arquivos saem de `ferramentas/gerar_logo.py`. Mude lá e gere de novo em vez de editar o SVG à mão.
 O nome usa a fonte Inter (SIL Open Font License 1.1), já convertida em curvas.
+
+O banner do README (`docs/assets/banner.png`) sai de `ferramentas/banner.html`.

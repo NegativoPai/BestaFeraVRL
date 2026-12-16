@@ -1,0 +1,17 @@
+# Dependabot neste repositório.
+#
+# - github-actions: avisa quando sai versão nova das actions usadas nos workflows (abre um
+#   pull request). As actions vão ficar fixadas por SHA; sem isto elas nunca seriam atualizadas.
+#   Enquanto não existir nenhum workflow, ele só não encontra nada.
+# Quando entrar código (Gradle no app do óculos, o que for no servidor), o ecossistema dele
+# entra aqui também, só para correções de segurança, igual ao pip no BestaFera-ModManager.
+# Todo pull request do Dependabot passa pela revisão de quem faz o merge.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "actions"

@@ -1,0 +1,22 @@
+name: Sugerir uma ideia / Suggest an idea
+description: Algo que deixaria o BestaFera VRL melhor. / Something that would make BestaFera VRL better.
+labels: ["enhancement", "status: needs triage"]
+body:
+  - type: textarea
+    id: problema
+    attributes:
+      label: Que problema isso resolve? / What problem does it solve?
+    validations:
+      required: true
+  - type: textarea
+    id: ideia
+    attributes:
+      label: Como você imagina? / How do you picture it?
+    validations:
+      required: false
+  - type: textarea
+    id: mais
+    attributes:
+      label: Algo mais? / Anything else?
+    validations:
+      required: false
