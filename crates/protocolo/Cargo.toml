@@ -1,0 +1,16 @@
+[package]
+name = "bestafera-protocolo"
+description = "Formato dos pacotes entre o PC e o óculos no BestaFeraVRL"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Sem dependências de propósito: este código lê dados que chegam da rede,
+# então quanto menos código de terceiros aqui, menor a superfície de ataque.
+[dependencies]
+
+[lints]
+workspace = true

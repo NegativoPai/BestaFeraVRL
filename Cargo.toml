@@ -1,0 +1,38 @@
+# Workspace do BestaFeraVRL.
+#
+# Cada pasta em crates/ é uma parte do programa. Por enquanto só existe o protocolo
+# (formato dos pacotes entre o PC e o óculos); o servidor do PC e o app do óculos
+# entram nos próximos pull requests e vão usar este mesmo código.
+[workspace]
+resolver = "3"
+members = ["crates/protocolo"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/NegativoPai/BestaFeraVRL"
+
+[workspace.lints.rust]
+# Nada de código `unsafe` sem justificativa revisada. Onde for inevitável
+# (ponte com o SteamVR, NVENC, Android), a crate libera só ela, explicando o porquê.
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+# Proíbe atalhos que derrubam o programa em produção quando a rede manda lixo.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+cast_possible_truncation = "deny"
+
+[profile.release]
+# Programa pequeno e rápido: otimização máxima, sem símbolos de depuração.
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
