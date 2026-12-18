@@ -8,6 +8,8 @@ dist/
 local.properties
 *.apk
 *.aab
+# A .so do Rust é copiada aqui na hora de montar o APK
+android/app/src/main/jniLibs/
 
 # Chaves e segredos: nunca entram no repositório
 *.jks

@@ -23,7 +23,7 @@ use windows::Win32::Media::MediaFoundation::{
 };
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree};
 
-use crate::annexb::Codec;
+use bestafera_protocolo::annexb::Codec;
 
 /// Imagem NV12 decodificada, com o passo (bytes por linha) e a altura do buffer
 /// (pode ser maior que a imagem, alinhada a 16).

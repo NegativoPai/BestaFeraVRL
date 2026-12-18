@@ -3,6 +3,7 @@
 # O job `testes` roda no mesmo Windows em que o servidor roda e é o check obrigatório
 # do ruleset "Proteger main": não renomear sem atualizar o ruleset.
 # O job `linux` confere o mesmo código no Linux (o protocolo também roda no óculos, Android).
+# O job `oculos` confere o app do óculos com o clippy do Android e monta o APK de teste.
 name: Testes
 
 on:
@@ -59,3 +60,40 @@ jobs:
       - run: rustup show active-toolchain || rustup toolchain install
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+
+  oculos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Gradle fixado e conferido pelo SHA-256 (distribuição oficial, services.gradle.org).
+      GRADLE_VERSAO: "9.9.4"
+      GRADLE_SHA256: b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: rustup target add aarch64-linux-android
+      - run: cargo clippy -p bestafera-oculos --target aarch64-linux-android --all-targets --locked -- -D warnings
+      - name: Gradle e JDK
+        run: |
+          curl -fsSL -o gradle.zip "https://services.gradle.org/distributions/gradle-${GRADLE_VERSAO}-bin.zip"
+          echo "${GRADLE_SHA256}  gradle.zip" | sha256sum -c -
+          unzip -q gradle.zip -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-${GRADLE_VERSAO}/bin" >> "$GITHUB_PATH"
+          # JDK 21 que já vem no runner.
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - name: Montar o APK
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          ferramentas/compilar-oculos.sh
+          mkdir pacote-oculos
+          cp android/app/build/outputs/apk/debug/app-debug.apk pacote-oculos/bestafera-vrl-oculos.apk
+          cp "ferramentas/INSTALAR OCULOS.bat" "ferramentas/TESTAR OCULOS.bat" LICENSE pacote-oculos/
+      # APK de teste (assinado com a chave de teste do Gradle, não é release): some em 7 dias.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: bestafera-vrl-oculos-fase1
+          path: pacote-oculos/
+          retention-days: 7
+          if-no-files-found: error

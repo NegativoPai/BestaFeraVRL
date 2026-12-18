@@ -1,11 +1,16 @@
 # Workspace do BestaFeraVRL.
 #
-# Cada pasta em crates/ é uma parte do programa. Por enquanto só existe o protocolo
-# (formato dos pacotes entre o PC e o óculos); o servidor do PC e o app do óculos
-# entram nos próximos pull requests e vão usar este mesmo código.
+# Cada pasta em crates/ é uma parte do programa: o protocolo (formato dos pacotes
+# entre o PC e o óculos), o servidor do PC, o receptor de teste e o app do óculos.
 [workspace]
 resolver = "3"
-members = ["crates/protocolo", "crates/nvenc-sys", "crates/servidor", "crates/receptor-teste"]
+members = [
+    "crates/protocolo",
+    "crates/nvenc-sys",
+    "crates/servidor",
+    "crates/receptor-teste",
+    "crates/oculos",
+]
 
 [workspace.package]
 version = "0.1.0"
