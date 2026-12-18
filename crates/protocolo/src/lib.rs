@@ -10,9 +10,13 @@
 //! - a memória usada tem teto fixo ([`TAMANHO_MAX_QUADRO`] vezes o limite de
 //!   quadros em andamento do [`Remontador`]).
 //!
+//! O módulo [`annexb`] lê o vídeo já remontado (unidades NAL, codec, quadro-chave):
+//! é usado pelo app do óculos e pelo receptor de teste.
+//!
 //! A criptografia (fase 2) vai envolver estes datagramas; o espaço dela já está
 //! descontado em [`TAMANHO_MAX_DATAGRAMA`].
 
+pub mod annexb;
 mod cabecalho;
 mod fatiador;
 mod rede;

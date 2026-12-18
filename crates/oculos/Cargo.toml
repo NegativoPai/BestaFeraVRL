@@ -1,0 +1,43 @@
+[package]
+name = "bestafera-oculos"
+description = "App do BestaFeraVRL no óculos (Android + OpenXR): recebe e mostra o vídeo do PC"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+# O Android carrega o app como biblioteca nativa (libbestafera_oculos.so) pela
+# NativeActivity. Em outros sistemas a crate só compila a parte que tem testes.
+name = "bestafera_oculos"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bestafera-protocolo = { path = "../protocolo" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Todas MIT OR Apache-2.0. O loader do OpenXR (libopenxr_loader.so, Apache-2.0, da
+# Khronos) vem pelo Gradle e é aberto em tempo de execução ("loaded").
+android-activity = { version = "0.6.2", features = ["native-activity"] }
+jni-sys = "0.3"
+ndk = { version = "0.9", default-features = false, features = ["media", "api-level-29"] }
+ndk-sys = "0.6"
+openxr = { version = "0.23", default-features = false, features = ["loaded"] }
+
+# Mesmas regras do workspace, mas `unsafe_code` é "deny" (e não "forbid"): só os
+# módulos que conversam com o Android em C (egl.rs, xr.rs, registro.rs e a entrada
+# em app.rs) liberam, explicando cada uso.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+cast_possible_truncation = "deny"
+undocumented_unsafe_blocks = "deny"

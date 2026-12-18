@@ -12,7 +12,7 @@
 //! Segurança: só aceita pacotes da rede local (e, se pedido, de um IP só), nunca
 //! sobrescreve um arquivo que já existe e tem teto de memória e de tamanho do arquivo.
 
-mod annexb;
+use bestafera_protocolo::annexb;
 #[cfg(windows)]
 mod decodificar;
 #[cfg_attr(not(windows), allow(dead_code))]
