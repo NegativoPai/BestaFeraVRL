@@ -49,4 +49,8 @@ pub struct QuadroCodificado {
     pub dados: Vec<u8>,
     /// `true` se é quadro-chave (IDR).
     pub quadro_chave: bool,
+    /// Tempo para copiar a imagem para o buffer de entrada do encoder.
+    pub tempo_copia: core::time::Duration,
+    /// Tempo da GPU: codificar e esperar os bytes ficarem prontos.
+    pub tempo_gpu: core::time::Duration,
 }

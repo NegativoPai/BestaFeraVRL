@@ -21,6 +21,8 @@ Opções:
   --fps N               quadros por segundo, 30 a 144. Padrão: 72
   --mbps N              taxa de bits em megabits por segundo, 1 a 200. Padrão: 30
   --segundos N          para depois de N segundos. Padrão: roda até fechar (Ctrl+C)
+  --detalhe             põe ruído no quarto de baixo da imagem, para a taxa de bits
+                        chegar ao --mbps e testar a rede com carga de verdade
   --ajuda               mostra este texto
 ";
 
@@ -41,6 +43,8 @@ pub struct Opcoes {
     pub bits_por_segundo: u32,
     /// Duração, se pedida.
     pub segundos: Option<u32>,
+    /// Imagem com ruído (taxa de bits real).
+    pub detalhe: bool,
 }
 
 /// O que fazer depois de ler os argumentos.
@@ -65,11 +69,16 @@ pub fn ler(argumentos: impl IntoIterator<Item = String>) -> Result<Pedido, Strin
     let mut fps = 72;
     let mut mbps = 30;
     let mut segundos = None;
+    let mut detalhe = false;
 
     let mut lista = argumentos.into_iter();
     while let Some(opcao) = lista.next() {
         if opcao == "--ajuda" || opcao == "-h" || opcao == "--help" {
             return Ok(Pedido::Ajuda);
+        }
+        if opcao == "--detalhe" {
+            detalhe = true;
+            continue;
         }
         let valor = lista
             .next()
@@ -104,6 +113,7 @@ pub fn ler(argumentos: impl IntoIterator<Item = String>) -> Result<Pedido, Strin
         fps,
         bits_por_segundo: mbps.saturating_mul(1_000_000),
         segundos,
+        detalhe,
     }))
 }
 
@@ -154,12 +164,13 @@ mod testes {
         assert_eq!((o.largura, o.altura, o.fps), (2880, 1504, 72));
         assert_eq!(o.bits_por_segundo, 30_000_000);
         assert_eq!(o.segundos, None);
+        assert!(!o.detalhe);
     }
 
     #[test]
     fn todas_as_opcoes() {
         let Pedido::Rodar(o) = ler(args(
-            "--destino 127.0.0.1:5000 --codec h264 --largura 1920 --altura 1080 --fps 90 --mbps 50 --segundos 10",
+            "--destino 127.0.0.1:5000 --codec h264 --largura 1920 --altura 1080 --fps 90 --mbps 50 --detalhe --segundos 10",
         ))
         .unwrap() else {
             unreachable!()
@@ -170,6 +181,7 @@ mod testes {
             (o.largura, o.altura, o.fps, o.segundos),
             (1920, 1080, 90, Some(10))
         );
+        assert!(o.detalhe);
     }
 
     #[test]

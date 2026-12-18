@@ -422,7 +422,10 @@ impl EncoderNvenc {
             return Err(ErroNvenc::Tamanho);
         }
 
+        let inicio_copia = std::time::Instant::now();
         let pitch = self.copiar_entrada(quadro)?;
+        let tempo_copia = inicio_copia.elapsed();
+        let inicio_gpu = std::time::Instant::now();
 
         let mut imagem: nv::NV_ENC_PIC_PARAMS = zerada();
         imagem.version = nv::NV_ENC_PIC_PARAMS_VER;
@@ -451,7 +454,10 @@ impl EncoderNvenc {
         }
         verificar(&self.api, self.sessao, status, "nvEncEncodePicture")?;
 
-        self.ler_saida().map(Some)
+        let mut codificado = self.ler_saida()?;
+        codificado.tempo_copia = tempo_copia;
+        codificado.tempo_gpu = inicio_gpu.elapsed();
+        Ok(Some(codificado))
     }
 
     /// Copia o quadro para o buffer de entrada e devolve o pitch usado.
@@ -512,6 +518,8 @@ impl EncoderNvenc {
             dados,
             quadro_chave: tipo == nv::_NV_ENC_PIC_TYPE_NV_ENC_PIC_TYPE_IDR
                 || tipo == nv::_NV_ENC_PIC_TYPE_NV_ENC_PIC_TYPE_I,
+            tempo_copia: core::time::Duration::ZERO,
+            tempo_gpu: core::time::Duration::ZERO,
         })
     }
 }

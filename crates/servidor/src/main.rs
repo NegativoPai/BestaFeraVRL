@@ -86,15 +86,19 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
     let periodo = Duration::from_secs(1)
         .checked_div(opcoes.fps)
         .ok_or("fps inválido")?;
-    let limite = opcoes
-        .segundos
-        .map(|s| u64::from(s).saturating_mul(u64::from(opcoes.fps)));
     let inicio = Instant::now();
+    // Prazo pelo relógio (não por número de quadros): se o PC não der conta do
+    // fps pedido, o teste ainda dura o tempo pedido.
+    let fim = opcoes
+        .segundos
+        .and_then(|s| inicio.checked_add(Duration::from_secs(u64::from(s))));
     let mut proximo_quadro = inicio;
     let mut relatorio = Relatorio::new(inicio);
+    // Um buffer só, reaproveitado: nada de alocar 6 MB por quadro.
+    let mut quadro = gerador.quadro_vazio();
 
     for numero in 0u64.. {
-        if limite.is_some_and(|l| numero >= l) {
+        if fim.is_some_and(|f| Instant::now() >= f) {
             break;
         }
         // Ritmo fixo: espera a hora do quadro; se atrasou, segue sem esperar.
@@ -106,13 +110,13 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
             .checked_add(periodo)
             .unwrap_or(proximo_quadro);
 
-        let quadro = gerador.quadro(numero);
-        let carimbo_us = u64::try_from(inicio.elapsed().as_micros()).unwrap_or(u64::MAX);
         let antes = Instant::now();
+        gerador.preencher(numero, &mut quadro, opcoes.detalhe);
+        let tempo_gerar = antes.elapsed();
+        let carimbo_us = u64::try_from(inicio.elapsed().as_micros()).unwrap_or(u64::MAX);
         let codificado = encoder
             .codificar(&quadro, carimbo_us, numero == 0)
             .map_err(|e| e.to_string())?;
-        let tempo_codificar = antes.elapsed();
         let Some(codificado) = codificado else {
             continue;
         };
@@ -128,7 +132,7 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
                 relatorio.falhas_envio = relatorio.falhas_envio.saturating_add(1);
             }
         }
-        relatorio.somar(codificado.dados.len(), tempo_codificar);
+        relatorio.somar(&codificado, tempo_gerar, antes.elapsed());
         relatorio.mostrar_se_passou_um_segundo();
     }
     Ok(())
@@ -140,7 +144,10 @@ struct Relatorio {
     desde: std::time::Instant,
     quadros: u32,
     bytes: usize,
-    codificacao: std::time::Duration,
+    gerar: std::time::Duration,
+    copia: std::time::Duration,
+    gpu: std::time::Duration,
+    total: std::time::Duration,
     falhas_envio: u32,
 }
 
@@ -151,15 +158,28 @@ impl Relatorio {
             desde,
             quadros: 0,
             bytes: 0,
-            codificacao: std::time::Duration::ZERO,
+            gerar: std::time::Duration::ZERO,
+            copia: std::time::Duration::ZERO,
+            gpu: std::time::Duration::ZERO,
+            total: std::time::Duration::ZERO,
             falhas_envio: 0,
         }
     }
 
-    fn somar(&mut self, bytes: usize, codificacao: std::time::Duration) {
+    /// Soma um quadro: tempos de gerar a imagem, copiar, GPU e o total do quadro
+    /// (gerar + copiar + GPU + fatiar + enviar).
+    fn somar(
+        &mut self,
+        codificado: &encoder::QuadroCodificado,
+        gerar: std::time::Duration,
+        total: std::time::Duration,
+    ) {
         self.quadros = self.quadros.saturating_add(1);
-        self.bytes = self.bytes.saturating_add(bytes);
-        self.codificacao = self.codificacao.saturating_add(codificacao);
+        self.bytes = self.bytes.saturating_add(codificado.dados.len());
+        self.gerar = self.gerar.saturating_add(gerar);
+        self.copia = self.copia.saturating_add(codificado.tempo_copia);
+        self.gpu = self.gpu.saturating_add(codificado.tempo_gpu);
+        self.total = self.total.saturating_add(total);
     }
 
     fn mostrar_se_passou_um_segundo(&mut self) {
@@ -169,10 +189,14 @@ impl Relatorio {
         }
         let segundos = passou.as_secs_f64();
         let mbps = (self.bytes as f64) * 8.0 / segundos / 1_000_000.0;
-        let media_ms = self.codificacao.as_secs_f64() * 1000.0 / f64::from(self.quadros);
+        let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0 / f64::from(self.quadros);
         println!(
-            "{:.1} qps | {mbps:.1} Mbps | codificação {media_ms:.2} ms/quadro | falhas de envio {}",
+            "{:.1} qps | {mbps:.1} Mbps | ms/quadro: gerar {:.2}, copiar {:.2}, GPU {:.2}, total {:.2} | falhas de envio {}",
             f64::from(self.quadros) / segundos,
+            ms(self.gerar),
+            ms(self.copia),
+            ms(self.gpu),
+            ms(self.total),
             self.falhas_envio
         );
         *self = Self::new(std::time::Instant::now());
