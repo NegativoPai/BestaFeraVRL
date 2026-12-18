@@ -1,0 +1,46 @@
+# Confere todo pull request e todo push na main.
+#
+# O nome do job (`testes`) é o check obrigatório do ruleset "Proteger main".
+# Não renomear sem atualizar o ruleset.
+name: testes
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Só leitura: este workflow não publica nada nem mexe no repositório.
+permissions:
+  contents: read
+
+concurrency:
+  group: testes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Actions fixadas por SHA (o Dependabot avisa quando sair versão nova).
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      # O rustup já vem no runner; a versão sai do rust-toolchain.toml.
+      - name: Instalar o Rust fixado
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Formatação
+        run: cargo fmt --all --check
+
+      - name: Clippy (avisos viram erro)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Testes
+        run: cargo test --workspace --locked
+
+      - name: Documentação sem avisos
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --locked
