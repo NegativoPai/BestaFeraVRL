@@ -19,10 +19,13 @@ use crate::{video, xr as abrir_xr};
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
-    registro::info(concat!(
-        "BestaFera VRL ",
-        env!("CARGO_PKG_VERSION"),
-        " abrindo"
+    // Commit do build (o CI do GitHub passa `GITHUB_SHA`), para saber qual APK roda.
+    let commit = option_env!("GITHUB_SHA")
+        .and_then(|sha| sha.get(..7))
+        .unwrap_or("local");
+    registro::info(&format!(
+        "BestaFera VRL {} (commit {commit}) abrindo",
+        env!("CARGO_PKG_VERSION")
     ));
     match rodar(&app) {
         Ok(()) => registro::info("fechado"),

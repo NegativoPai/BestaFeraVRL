@@ -93,6 +93,11 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
         opcoes.destino
     );
     println!(
+        "bestafera-servidor {} (commit {})",
+        env!("CARGO_PKG_VERSION"),
+        commit()
+    );
+    println!(
         "Latência: medindo (10 pings por segundo; o resultado aparece quando o óculos responder)"
     );
     if encoder.assincrono() {
@@ -422,4 +427,13 @@ fn medir(
             Err(_) => std::thread::sleep(Duration::from_millis(10)),
         }
     }
+}
+
+/// Commit em que este exe foi compilado (o CI do GitHub passa `GITHUB_SHA`), para
+/// saber qual versão está rodando quando há vários pacotes baixados.
+#[cfg(windows)]
+fn commit() -> &'static str {
+    option_env!("GITHUB_SHA")
+        .and_then(|sha| sha.get(..7))
+        .unwrap_or("local")
 }
