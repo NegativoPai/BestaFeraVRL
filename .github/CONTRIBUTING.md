@@ -21,7 +21,7 @@ The code is just starting. How to set up the environment and which checks must p
 
 ### Code from other projects
 
-Don't paste code from other projects (other streaming apps included) without saying where it came from and under which license. If the license is compatible with MIT, keep its notice. If you are not sure, ask in an issue first.
+Don't paste code from other projects (other streaming apps included) without saying where it came from and under which license. If the license is compatible with GPL-3.0-or-later (MIT, BSD and Apache-2.0 are), keep its notice. If you are not sure, ask in an issue first.
 
 ### Security rules (not negotiable)
 
@@ -38,6 +38,8 @@ Found a vulnerability? Don't open a public issue: see [SECURITY.md](SECURITY.md)
 **No telemetry, no analytics, no sending user data anywhere.** Nothing goes to the internet unless the user asks for it (for example, checking for updates), and logs stay on the user's own PC without personal information beyond what is needed to diagnose a problem.
 
 ### Using AI
+
+By sending a contribution you agree that it is licensed under the project's license, GPL-3.0-or-later ([LICENSE](../LICENSE)).
 
 You may use AI tools. Say so in the pull request, and make sure you understand, reviewed and tested every line you submit. This project already discloses its own AI assistance in the README.
 
@@ -60,7 +62,7 @@ O código está começando. Como montar o ambiente e quais verificações precis
 
 ### Código de outros projetos
 
-Não cole código de outros projetos (outros apps de streaming inclusive) sem dizer de onde veio e qual a licença. Se a licença for compatível com a MIT, mantenha o aviso dela. Na dúvida, pergunte numa issue antes.
+Não cole código de outros projetos (outros apps de streaming inclusive) sem dizer de onde veio e qual a licença. Se a licença for compatível com a GPL-3.0-or-later (MIT, BSD e Apache-2.0 são), mantenha o aviso dela. Na dúvida, pergunte numa issue antes.
 
 ### Regras de segurança (não se negociam)
 
@@ -77,5 +79,7 @@ Achou uma falha de segurança? Não abra issue pública: veja o [SECURITY.md](SE
 **Nada de telemetria, nada de analytics, nada de enviar dados do usuário para lugar nenhum.** Nada vai para a internet sem o usuário pedir (por exemplo, procurar atualização), e os logs ficam no PC do próprio usuário, sem informação pessoal além do necessário para diagnosticar um problema.
 
 ### Uso de IA
+
+Ao enviar uma contribuição, você concorda que ela fica sob a licença do projeto, GPL-3.0-or-later ([LICENSE](../LICENSE)).
 
 Pode usar ferramentas de IA. Avise no pull request e garanta que entende, revisou e testou cada linha enviada. O próprio projeto já declara no README a ajuda de IA que recebeu.
