@@ -28,7 +28,7 @@ echo IP do oculos: %IP%
 
 rem Abre o app e o log dele numa janela separada.
 "%ADB%" logcat -c
-"%ADB%" shell am start -n io.github.negativopai.bestaferavrl/android.app.NativeActivity >nul
+"%ADB%" shell am start -n io.github.negativopai.bestaferavrl/android.app.NativeActivity < nul >nul
 start "BestaFeraVRL - log do oculos" "%ADB%" logcat -s BestaFeraVRL
 echo Coloque o oculos. O video comeca em 5 segundos e dura 60.
 timeout /t 5 /nobreak >nul
