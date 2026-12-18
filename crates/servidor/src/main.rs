@@ -92,6 +92,9 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
         opcoes.bits_por_segundo / 1_000_000,
         opcoes.destino
     );
+    println!(
+        "Latência: medindo (10 pings por segundo; o resultado aparece quando o óculos responder)"
+    );
     if encoder.assincrono() {
         println!("Encoder: assíncrono, até {VAGAS} quadros na GPU ao mesmo tempo");
     } else {
@@ -361,6 +364,10 @@ fn medir(
     let mut envio = Vec::with_capacity(TAMANHO_TEMPOS);
     let mut proximo_ping = Instant::now();
     let mut proximo_relatorio = depois(Instant::now(), Duration::from_secs(1));
+    // Sem nenhuma resposta do óculos neste prazo, avisa uma vez o motivo provável.
+    let prazo_resposta = depois(Instant::now(), Duration::from_secs(5));
+    let mut respondeu = false;
+    let mut avisou = false;
     while !parar.load(std::sync::atomic::Ordering::Relaxed) {
         let agora = Instant::now();
         if agora >= proximo_ping {
@@ -378,10 +385,19 @@ fn medir(
             }
             proximo_relatorio = depois(agora, Duration::from_secs(1));
         }
+        if !respondeu && !avisou && agora >= prazo_resposta {
+            avisou = true;
+            println!(
+                "latência: o óculos não respondeu em 5 s. Confira se o app do óculos é o desta \
+                 versão e se o Firewall do Windows deixou o bestafera-servidor.exe receber na \
+                 rede privada."
+            );
+        }
         match socket.recv(&mut buffer) {
             Ok(tamanho) => {
                 let agora_us = micros_desde(inicio);
                 let mensagem = buffer.get(..tamanho).and_then(Mensagem::ler);
+                respondeu |= matches!(mensagem, Some(Mensagem::Pong(_) | Mensagem::Tempos(_)));
                 if let Ok(mut m) = medidor.lock() {
                     match mensagem {
                         Some(Mensagem::Pong(pong)) => {
