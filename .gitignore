@@ -1,5 +1,6 @@
 # Compilação
 target/
+testes-video/
 build/
 out/
 dist/

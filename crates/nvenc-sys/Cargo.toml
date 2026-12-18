@@ -1,0 +1,19 @@
+[package]
+name = "nvenc-sys"
+description = "Bindings do NVENC (NVIDIA Video Codec SDK 12.1) para o BestaFeraVRL"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# O cabeçalho da NVIDIA é MIT (LICENSE-NVIDIA); o resto do crate segue o projeto.
+license = "GPL-3.0-or-later AND MIT"
+repository.workspace = true
+publish = false
+
+# Sem dependências e sem link com nenhuma biblioteca: a DLL do NVENC é carregada
+# em tempo de execução pelo servidor (crates/servidor/src/encoder/nvenc.rs).
+[dependencies]
+
+# Lints próprios: este crate é só código gerado pelo bindgen (tipos e constantes C),
+# que não segue as regras do workspace. Nenhuma lógica vive aqui.
+[lints.rust]
+unsafe_code = "allow"

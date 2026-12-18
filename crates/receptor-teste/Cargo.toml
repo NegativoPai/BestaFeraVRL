@@ -1,0 +1,15 @@
+[package]
+name = "bestafera-receptor-teste"
+description = "Recebe o vídeo do servidor no PC e grava num arquivo, para testar sem o óculos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+bestafera-protocolo = { path = "../protocolo" }
+
+[lints]
+workspace = true
