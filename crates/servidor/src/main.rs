@@ -3,12 +3,16 @@
 //! Fase 1 (prova de conceito): gera uma imagem de teste animada, codifica no NVENC,
 //! fatia com o protocolo e manda por UDP para o óculos (ou para o `bestafera-receptor-teste`).
 //! Mostra a cada segundo quantos quadros saíram, a taxa real e o tempo de codificação.
+//! Com o app do óculos, mostra também a latência de ponta a ponta separada por etapa
+//! (módulo [`latencia`]): o óculos devolve os tempos de cada quadro e responde a pings.
 //! Ainda sem criptografia (fase 2): usar só na rede de casa.
 
 mod argumentos;
 // Fora do Windows o encoder não existe; os módulos continuam compilando e testados.
 #[cfg_attr(not(windows), allow(dead_code))]
 mod encoder;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod latencia;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod padrao;
 
@@ -73,6 +77,12 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
         .connect(opcoes.destino)
         .map_err(|e| format!("não consegui usar o destino {}: {e}", opcoes.destino))?;
 
+    let inicio = Instant::now();
+    // A medição de latência usa a mesma porta (o óculos responde para ela) numa
+    // thread própria, para nunca atrasar o envio do vídeo.
+    let medidor = std::sync::Arc::new(std::sync::Mutex::new(latencia::Medidor::new()));
+    let _medicao = Medicao::iniciar(&socket, inicio, std::sync::Arc::clone(&medidor))?;
+
     println!(
         "Mandando {} {}x{} a {} qps, {} Mbps para {} (Ctrl+C para parar)",
         opcoes.codec,
@@ -91,7 +101,6 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
     let periodo = Duration::from_secs(1)
         .checked_div(opcoes.fps)
         .ok_or("fps inválido")?;
-    let inicio = Instant::now();
     // Prazo pelo relógio (não por número de quadros): se o PC não der conta do
     // fps pedido, o teste ainda dura o tempo pedido.
     let fim = opcoes
@@ -106,6 +115,8 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
     let mut na_gpu: VecDeque<(u64, Instant, Duration)> = VecDeque::with_capacity(VAGAS);
     let mut saida = Saida {
         socket: &socket,
+        inicio,
+        medidor: &medidor,
         na_gpu: &mut na_gpu,
         relatorio: &mut relatorio,
     };
@@ -158,6 +169,8 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
 #[cfg(windows)]
 struct Saida<'a> {
     socket: &'a std::net::UdpSocket,
+    inicio: std::time::Instant,
+    medidor: &'a std::sync::Mutex<latencia::Medidor>,
     na_gpu: &'a mut std::collections::VecDeque<(u64, std::time::Instant, std::time::Duration)>,
     relatorio: &'a mut Relatorio,
 }
@@ -191,6 +204,10 @@ impl Saida<'_> {
             if self.socket.send(datagrama).is_err() {
                 self.relatorio.falhas_envio = self.relatorio.falhas_envio.saturating_add(1);
             }
+        }
+        // Hora em que a última fatia saiu: começo da etapa "rede" da latência.
+        if let Ok(mut medidor) = self.medidor.lock() {
+            medidor.quadro_enviado(id, codificado.carimbo_us, micros_desde(self.inicio));
         }
         self.relatorio
             .somar(codificado, tempo_gerar, comecou.elapsed());
@@ -265,5 +282,128 @@ impl Relatorio {
             self.fila_cheia
         );
         *self = Self::new(std::time::Instant::now());
+    }
+}
+
+/// Microssegundos desde `inicio` (o relógio de todos os carimbos do PC).
+#[cfg(windows)]
+fn micros_desde(inicio: std::time::Instant) -> u64 {
+    u64::try_from(inicio.elapsed().as_micros()).unwrap_or(u64::MAX)
+}
+
+/// Thread da medição de latência: manda pings, recebe pongs e os tempos de cada
+/// quadro vindos do óculos e mostra a latência a cada segundo.
+///
+/// Só lê o que vem do óculos: o socket está "conectado" ao destino, então o
+/// sistema descarta pacotes de qualquer outro endereço antes de chegarem aqui. Para
+/// sozinha quando esta estrutura cai (fim do teste ou erro).
+#[cfg(windows)]
+struct Medicao {
+    parar: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(windows)]
+impl Medicao {
+    /// Pings por segundo: dez, o bastante para acompanhar o Wi-Fi sem pesar.
+    const INTERVALO_PING: std::time::Duration = std::time::Duration::from_millis(100);
+
+    fn iniciar(
+        socket: &std::net::UdpSocket,
+        inicio: std::time::Instant,
+        medidor: std::sync::Arc<std::sync::Mutex<latencia::Medidor>>,
+    ) -> Result<Self, String> {
+        let socket = socket
+            .try_clone()
+            .map_err(|e| format!("não abri a medição de latência: {e}"))?;
+        // Espera curta: a thread acorda a tempo de mandar os pings e o relatório.
+        socket
+            .set_read_timeout(Some(std::time::Duration::from_millis(10)))
+            .map_err(|e| format!("não abri a medição de latência: {e}"))?;
+        let parar = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let parar_thread = std::sync::Arc::clone(&parar);
+        let thread = std::thread::Builder::new()
+            .name("latencia".into())
+            .spawn(move || medir(&socket, inicio, &medidor, &parar_thread))
+            .map_err(|e| format!("não abri a medição de latência: {e}"))?;
+        Ok(Self {
+            parar,
+            thread: Some(thread),
+        })
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Medicao {
+    fn drop(&mut self) {
+        self.parar.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            // Thread que caiu só perde a medição; o vídeo já terminou.
+            let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(windows)]
+fn medir(
+    socket: &std::net::UdpSocket,
+    inicio: std::time::Instant,
+    medidor: &std::sync::Mutex<latencia::Medidor>,
+    parar: &std::sync::atomic::AtomicBool,
+) {
+    use bestafera_protocolo::controle::{Mensagem, TAMANHO_TEMPOS};
+    use std::io::ErrorKind;
+    use std::time::{Duration, Instant};
+
+    let depois = |a: Instant, d: Duration| a.checked_add(d).unwrap_or(a);
+    // Um byte a mais que a maior mensagem: maior que isso é recusado.
+    let mut buffer = [0u8; TAMANHO_TEMPOS + 1];
+    let mut envio = Vec::with_capacity(TAMANHO_TEMPOS);
+    let mut proximo_ping = Instant::now();
+    let mut proximo_relatorio = depois(Instant::now(), Duration::from_secs(1));
+    while !parar.load(std::sync::atomic::Ordering::Relaxed) {
+        let agora = Instant::now();
+        if agora >= proximo_ping {
+            if let Ok(mut m) = medidor.lock() {
+                Mensagem::Ping(m.novo_ping(micros_desde(inicio))).escrever(&mut envio);
+            }
+            // Falha ao mandar o ping (óculos ainda fechado) não importa: tenta de novo.
+            let _ = socket.send(&envio);
+            proximo_ping = depois(agora, Medicao::INTERVALO_PING);
+        }
+        if agora >= proximo_relatorio {
+            let resumo = medidor.lock().map(|mut m| m.fechar_intervalo()).ok();
+            if let Some(linha) = resumo.as_ref().and_then(latencia::Resumo::linha) {
+                println!("{linha}");
+            }
+            proximo_relatorio = depois(agora, Duration::from_secs(1));
+        }
+        match socket.recv(&mut buffer) {
+            Ok(tamanho) => {
+                let agora_us = micros_desde(inicio);
+                let mensagem = buffer.get(..tamanho).and_then(Mensagem::ler);
+                if let Ok(mut m) = medidor.lock() {
+                    match mensagem {
+                        Some(Mensagem::Pong(pong)) => {
+                            m.pong(pong, agora_us);
+                        }
+                        Some(Mensagem::Tempos(tempos)) => {
+                            m.tempos(&tempos, agora_us);
+                        }
+                        // Ping vindo do óculos ou lixo: ignora.
+                        Some(Mensagem::Ping(_)) | None => {}
+                    }
+                }
+            }
+            // Sem nada no prazo, ou o Windows avisando que o óculos ainda não abriu a
+            // porta (ICMP "porta inalcançável" vira ConnectionReset no UDP).
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::ConnectionReset
+                ) => {}
+            // Qualquer outro erro: espera um pouco para não girar em falso.
+            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+        }
     }
 }

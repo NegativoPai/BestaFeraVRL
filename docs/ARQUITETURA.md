@@ -24,6 +24,8 @@ jogo -> ponte com o jogo                            pose e controles ----(UDP)--
                                                     -> camada OpenXR + reprojeção
 ```
 
+Medição de latência (fase 1): o PC manda 10 pings por segundo e o óculos devolve, por quadro mostrado, quanto tempo o quadro passou em cada etapa dentro dele (`controle` no protocolo). Como cada lado só mede intervalos no próprio relógio, não é preciso acertar os relógios: o PC desconta o tempo que o óculos segurou o quadro do tempo de ida e volta e estima a volta como metade do ping. Total = PC (carimbo até a última fatia sair) + rede (última fatia até o quadro completo) + óculos (completo até ir para a tela) + até a tela (estimativa pela próxima exibição prevista do OpenXR).
+
 Dois canais: **controle** (confiável: pareamento, configuração, estatísticas) e **mídia** (UDP: vídeo, áudio, pose). Vídeo nunca é reenviado; quadro velho é descartado.
 
 ## Decisões
@@ -40,10 +42,10 @@ Dois canais: **controle** (confiável: pareamento, configuração, estatísticas
 
 | Crate | O que faz | Regras |
 |---|---|---|
-| `crates/protocolo` | Formato dos datagramas: cabeçalho de 22 bytes, `fatiar` (PC) e `Remontador` (óculos); regra de rede local (`endereco_local`); leitura do vídeo Annex B (`annexb`: unidades NAL, codec, quadro-chave) | Sem dependências, sem `unsafe`, nunca entra em pânico, teto de memória |
+| `crates/protocolo` | Formato dos datagramas: cabeçalho de 22 bytes, `fatiar` (PC) e `Remontador` (óculos); mensagens de medição (`controle`: ping, pong e tempos de cada quadro, tamanho exato); regra de rede local (`endereco_local`); leitura do vídeo Annex B (`annexb`: unidades NAL, codec, quadro-chave) | Sem dependências, sem `unsafe`, nunca entra em pânico, teto de memória |
 | `crates/nvenc-sys` | Tipos e constantes do NVENC, gerados pelo bindgen do `nvEncodeAPI.h` 12.1 (MIT) | Só código gerado + versões e GUIDs copiados do cabeçalho; nenhuma lógica |
-| `crates/servidor` | Servidor no PC. Fase 1: imagem de teste NV12 → NVENC (D3D11, placa NVIDIA, modo assíncrono com 3 vagas e eventos do Windows) → UDP | `unsafe` só em `encoder/nvenc.rs`, cada bloco com `SAFETY`; DLL do NVENC só de `System32`; destino só na rede local |
-| `crates/oculos` | App do óculos (Android, NativeActivity, sem Java/Kotlin). Fase 1: UDP → `Remontador` → portão de quadro-chave → MediaCodec → superfície Android do OpenXR (`XR_KHR_android_surface_swapchain`) mostrada como tela plana (quad) a 1,6 m | `unsafe` só em `egl.rs`, `xr.rs`, `registro.rs` e na entrada (`app.rs`), cada bloco com `SAFETY`; só aceita vídeo da rede local e de um PC por vez; única permissão Android: INTERNET |
+| `crates/servidor` | Servidor no PC. Fase 1: imagem de teste NV12 → NVENC (D3D11, placa NVIDIA, modo assíncrono com 3 vagas e eventos do Windows) → UDP; thread `latencia` com pings e o cálculo da latência por etapa | `unsafe` só em `encoder/nvenc.rs`, cada bloco com `SAFETY`; DLL do NVENC só de `System32`; destino só na rede local |
+| `crates/oculos` | App do óculos (Android, NativeActivity, sem Java/Kotlin). Fase 1: UDP → `Remontador` → portão de quadro-chave → MediaCodec → superfície Android do OpenXR (`XR_KHR_android_surface_swapchain`) mostrada como tela plana (quad) a 1,6 m; responde aos pings e devolve os tempos de cada quadro ao PC do vídeo | `unsafe` só em `egl.rs`, `xr.rs`, `registro.rs` e na entrada (`app.rs`), cada bloco com `SAFETY`; só aceita vídeo da rede local e de um PC por vez; só responde a esse PC, com mensagens do tamanho do ping ou menores e no máximo um pong a cada 5 ms; única permissão Android: INTERNET |
 | `android/` | Projeto Gradle que só empacota o APK: a `.so` do Rust + o loader OpenXR oficial da Khronos (Apache-2.0, versão fixa) | Gradle fixado por versão e SHA-256 no CI; sem repositório além de Google e Maven Central |
 | `crates/receptor-teste` | Faz o papel do óculos no PC: remonta e grava o vídeo, confere a estrutura (NAL) e salva um quadro em PNG pelo decodificador do Windows (Media Foundation) | Só aceita pacotes da rede local; nunca sobrescreve arquivo; `unsafe` só em `decodificar.rs` |
 

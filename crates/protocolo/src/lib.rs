@@ -1,8 +1,9 @@
 //! Formato dos pacotes trocados entre o servidor do PC e o app do óculos.
 //!
-//! Nesta primeira versão só existe o pacote de **vídeo**: cada quadro codificado
-//! (H.264 ou HEVC) é fatiado em datagramas UDP pequenos pelo [`fatiar`] no PC
-//! e remontado pelo [`Remontador`] no óculos.
+//! O pacote de **vídeo** leva cada quadro codificado (H.264 ou HEVC), fatiado em
+//! datagramas UDP pequenos pelo [`fatiar`] no PC e remontado pelo [`Remontador`] no
+//! óculos. As mensagens de [`controle`] (ping e tempos de cada quadro) medem a
+//! latência de ponta a ponta sem precisar acertar os relógios dos dois aparelhos.
 //!
 //! Regras deste módulo, porque ele lê dados vindos da rede:
 //! - nunca entra em pânico, seja qual for o datagrama recebido;
@@ -18,6 +19,7 @@
 
 pub mod annexb;
 mod cabecalho;
+pub mod controle;
 mod fatiador;
 mod rede;
 mod remontador;
