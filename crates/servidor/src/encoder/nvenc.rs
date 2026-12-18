@@ -1,8 +1,10 @@
 //! Encoder NVENC (placas NVIDIA) no Windows, pela API do Video Codec SDK 12.1.
 //!
-//! Caminho de cada quadro (fase 1, imagem gerada na CPU):
-//! quadro NV12 na memória -> buffer de entrada do NVENC -> codifica -> bytes Annex B.
-//! Na fase 3 a entrada passa a ser a textura do SteamVR, sem passar pela CPU.
+//! Dois caminhos de entrada ([`Entrada`]):
+//! - `Nv12Cpu`: quadro NV12 na memória -> buffer de entrada do NVENC -> codifica;
+//! - `TexturaGpu`: cada vaga tem uma textura RGBA da placa, registrada no NVENC; quem
+//!   usa desenha nela ([`EncoderNvenc::alvo_livre`]) e o NVENC lê direto da GPU, sem
+//!   cópia pela CPU (o mesmo caminho que a textura do SteamVR vai usar na fase 3).
 //!
 //! Modo assíncrono: o encoder tem [`VAGAS`] pares de buffers (entrada + saída) e um
 //! evento do Windows por par. [`EncoderNvenc::enviar`] entrega o quadro à GPU e volta
@@ -41,8 +43,10 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_CREATE_DEVICE_FLAG, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
+    D3D11_BIND_RENDER_TARGET, D3D11_CREATE_DEVICE_FLAG, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_DEFAULT, D3D11CreateDevice, ID3D11Device, ID3D11RenderTargetView, ID3D11Texture2D,
 };
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory1};
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
@@ -54,7 +58,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{Interface, PCWSTR, s, w};
 
-use super::{Codec, Configuracao, QuadroCodificado};
+use super::{Codec, Configuracao, Entrada, QuadroCodificado};
 use crate::padrao::QuadroNv12;
 
 /// Identificador PCI da NVIDIA.
@@ -101,6 +105,8 @@ pub enum ErroNvenc {
     Tamanho,
     /// Todas as vagas estão com quadros na GPU: chame `receber` antes de `enviar`.
     FilaCheia,
+    /// Chamada do caminho errado (`enviar` com entrada de textura ou vice-versa).
+    EntradaErrada,
     /// A GPU não terminou um quadro em [`ESPERA_MAXIMA`].
     GpuNaoRespondeu,
     /// Falha do Windows ao criar ou esperar um evento.
@@ -130,6 +136,7 @@ impl core::fmt::Display for ErroNvenc {
             } => write!(f, "NVENC falhou em {etapa} (código {codigo}): {detalhe}"),
             Self::Tamanho => write!(f, "tamanho de quadro ou de buffer inesperado"),
             Self::FilaCheia => write!(f, "todas as vagas do encoder estão ocupadas"),
+            Self::EntradaErrada => write!(f, "quadro enviado pelo caminho errado do encoder"),
             Self::GpuNaoRespondeu => write!(
                 f,
                 "a GPU não terminou o quadro em {} s (driver travado?)",
@@ -225,7 +232,16 @@ impl Drop for Temporizador {
 
 /// Um par de buffers (entrada + saída) e o que se sabe do quadro que está nele.
 struct Vaga {
+    /// Buffer de entrada do NVENC (só na entrada `Nv12Cpu`).
     entrada: nv::NV_ENC_INPUT_PTR,
+    /// Textura da placa onde o quadro é desenhado (só na entrada `TexturaGpu`).
+    textura: Option<ID3D11Texture2D>,
+    /// Vista de desenho da textura.
+    alvo: Option<ID3D11RenderTargetView>,
+    /// A textura registrada no NVENC.
+    registrado: nv::NV_ENC_REGISTERED_PTR,
+    /// A textura mapeada para o quadro em andamento (desmapeada ao ler a saída).
+    mapeado: nv::NV_ENC_INPUT_PTR,
     saida: nv::NV_ENC_OUTPUT_PTR,
     /// Evento que o driver liga ao terminar o quadro (só no modo assíncrono).
     evento: Option<Evento>,
@@ -256,8 +272,9 @@ pub struct EncoderNvenc {
     em_andamento: usize,
     temporizador: Option<Temporizador>,
     // Ordem de liberação: o Drop do EncoderNvenc espera a GPU e fecha a sessão; depois
-    // os campos caem na ordem em que estão escritos (eventos, temporizador, placa, DLL).
-    _dispositivo: ID3D11Device,
+    // os campos caem na ordem em que estão escritos (eventos e texturas, temporizador,
+    // placa, DLL).
+    dispositivo: ID3D11Device,
     _biblioteca: Biblioteca,
 }
 
@@ -430,7 +447,7 @@ impl EncoderNvenc {
             mais_antiga: 0,
             em_andamento: 0,
             temporizador: None,
-            _dispositivo: dispositivo,
+            dispositivo,
             _biblioteca: biblioteca,
         };
         // A partir daqui, qualquer `?` cai no Drop, que libera o que já foi criado.
@@ -454,11 +471,33 @@ impl EncoderNvenc {
         self.em_andamento
     }
 
+    /// A placa (Direct3D 11) do encoder: quem desenha nas texturas usa a mesma.
+    pub fn dispositivo(&self) -> &ID3D11Device {
+        &self.dispositivo
+    }
+
+    /// Onde desenhar o próximo quadro (entrada `TexturaGpu`): a textura da próxima
+    /// vaga livre. Depois de desenhar, chame [`enviar_textura`](Self::enviar_textura).
+    ///
+    /// # Errors
+    ///
+    /// [`ErroNvenc::FilaCheia`] se não há vaga livre (chame `receber` antes) ou
+    /// [`ErroNvenc::EntradaErrada`] na entrada `Nv12Cpu`.
+    pub fn alvo_livre(&self) -> Result<&ID3D11RenderTargetView, ErroNvenc> {
+        if self.em_andamento >= VAGAS {
+            return Err(ErroNvenc::FilaCheia);
+        }
+        self.vagas
+            .get(self.proxima)
+            .and_then(|v| v.alvo.as_ref())
+            .ok_or(ErroNvenc::EntradaErrada)
+    }
+
     fn abrir_sessao(&mut self) -> Result<(), ErroNvenc> {
         let mut parametros: nv::NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS = zerada();
         parametros.version = nv::NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER;
         parametros.deviceType = nv::_NV_ENC_DEVICE_TYPE_NV_ENC_DEVICE_TYPE_DIRECTX;
-        parametros.device = self._dispositivo.as_raw();
+        parametros.device = self.dispositivo.as_raw();
         parametros.apiVersion = nv::NVENCAPI_VERSION;
         let mut sessao = ptr::null_mut();
         nvenc!(
@@ -568,6 +607,10 @@ impl EncoderNvenc {
         for _ in 0..VAGAS {
             self.vagas.push(Vaga {
                 entrada: ptr::null_mut(),
+                textura: None,
+                alvo: None,
+                registrado: ptr::null_mut(),
+                mapeado: ptr::null_mut(),
                 saida: ptr::null_mut(),
                 evento: None,
                 evento_registrado: false,
@@ -577,17 +620,22 @@ impl EncoderNvenc {
             });
             let indice = self.vagas.len().saturating_sub(1);
 
-            let mut entrada: nv::NV_ENC_CREATE_INPUT_BUFFER = zerada();
-            entrada.version = nv::NV_ENC_CREATE_INPUT_BUFFER_VER;
-            entrada.width = self.configuracao.largura;
-            entrada.height = self.configuracao.altura;
-            entrada.bufferFmt = nv::_NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_NV12;
-            nvenc!(
-                self.api,
-                self.sessao,
-                nvEncCreateInputBuffer(self.sessao, &raw mut entrada)
-            )?;
-            self.vaga(indice)?.entrada = entrada.inputBuffer;
+            match self.configuracao.entrada {
+                Entrada::Nv12Cpu => {
+                    let mut entrada: nv::NV_ENC_CREATE_INPUT_BUFFER = zerada();
+                    entrada.version = nv::NV_ENC_CREATE_INPUT_BUFFER_VER;
+                    entrada.width = self.configuracao.largura;
+                    entrada.height = self.configuracao.altura;
+                    entrada.bufferFmt = nv::_NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_NV12;
+                    nvenc!(
+                        self.api,
+                        self.sessao,
+                        nvEncCreateInputBuffer(self.sessao, &raw mut entrada)
+                    )?;
+                    self.vaga(indice)?.entrada = entrada.inputBuffer;
+                }
+                Entrada::TexturaGpu => self.criar_textura(indice)?,
+            }
 
             let mut saida: nv::NV_ENC_CREATE_BITSTREAM_BUFFER = zerada();
             saida.version = nv::NV_ENC_CREATE_BITSTREAM_BUFFER_VER;
@@ -620,6 +668,126 @@ impl EncoderNvenc {
         self.vagas.get_mut(indice).ok_or(ErroNvenc::Tamanho)
     }
 
+    /// Cria a textura RGBA de uma vaga, a vista de desenho e o registro no NVENC.
+    fn criar_textura(&mut self, indice: usize) -> Result<(), ErroNvenc> {
+        let descricao = D3D11_TEXTURE2D_DESC {
+            Width: self.configuracao.largura,
+            Height: self.configuracao.altura,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: u32::try_from(D3D11_BIND_RENDER_TARGET.0).unwrap_or(0),
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let mut textura = None;
+        // SAFETY: descrição válida e viva; sem dados iniciais; saída aponta para
+        // variável viva.
+        unsafe {
+            self.dispositivo
+                .CreateTexture2D(&raw const descricao, None, Some(&raw mut textura))
+        }
+        .map_err(ErroNvenc::DirectX)?;
+        let textura = textura.ok_or(ErroNvenc::Tamanho)?;
+        let mut alvo = None;
+        // SAFETY: textura desta placa, criada com BIND_RENDER_TARGET; sem descrição
+        // (usa a da textura); saída aponta para variável viva.
+        unsafe {
+            self.dispositivo
+                .CreateRenderTargetView(&textura, None, Some(&raw mut alvo))
+        }
+        .map_err(ErroNvenc::DirectX)?;
+
+        let mut registro: nv::NV_ENC_REGISTER_RESOURCE = zerada();
+        registro.version = nv::NV_ENC_REGISTER_RESOURCE_VER;
+        registro.resourceType = nv::_NV_ENC_INPUT_RESOURCE_TYPE_NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX;
+        registro.width = self.configuracao.largura;
+        registro.height = self.configuracao.altura;
+        registro.pitch = 0;
+        registro.resourceToRegister = textura.as_raw();
+        // ABGR do NVENC = bytes R, G, B, A na memória = DXGI R8G8B8A8_UNORM.
+        registro.bufferFormat = nv::_NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_ABGR;
+        registro.bufferUsage = nv::_NV_ENC_BUFFER_USAGE_NV_ENC_INPUT_IMAGE;
+        // A textura entra na vaga antes de registrar: se o registro falhar, o Drop
+        // ainda a libera.
+        let vaga = self.vaga(indice)?;
+        vaga.textura = Some(textura);
+        vaga.alvo = alvo;
+        nvenc!(
+            self.api,
+            self.sessao,
+            nvEncRegisterResource(self.sessao, &raw mut registro)
+        )?;
+        self.vaga(indice)?.registrado = registro.registeredResource;
+        Ok(())
+    }
+
+    /// Entrega à GPU o quadro desenhado na textura de [`alvo_livre`](Self::alvo_livre)
+    /// e volta sem esperar a codificação.
+    ///
+    /// # Errors
+    ///
+    /// [`ErroNvenc::FilaCheia`], [`ErroNvenc::EntradaErrada`] na entrada `Nv12Cpu`, ou
+    /// a falha do NVENC.
+    pub fn enviar_textura(
+        &mut self,
+        numero: u64,
+        carimbo_us: u64,
+        forcar_chave: bool,
+    ) -> Result<(), ErroNvenc> {
+        if self.em_andamento >= VAGAS {
+            return Err(ErroNvenc::FilaCheia);
+        }
+        let indice = self.proxima;
+        let registrado = self.vagas.get(indice).ok_or(ErroNvenc::Tamanho)?.registrado;
+        if registrado.is_null() {
+            return Err(ErroNvenc::EntradaErrada);
+        }
+        let mut mapa: nv::NV_ENC_MAP_INPUT_RESOURCE = zerada();
+        mapa.version = nv::NV_ENC_MAP_INPUT_RESOURCE_VER;
+        mapa.registeredResource = registrado;
+        nvenc!(
+            self.api,
+            self.sessao,
+            nvEncMapInputResource(self.sessao, &raw mut mapa)
+        )?;
+        self.vaga(indice)?.mapeado = mapa.mappedResource;
+        let resultado = self.codificar(
+            indice,
+            mapa.mappedResource,
+            mapa.mappedBufferFmt,
+            self.configuracao.largura,
+            Duration::ZERO,
+            (numero, carimbo_us, forcar_chave),
+        );
+        if resultado.is_err() {
+            // O quadro não entrou: a textura volta a ficar livre.
+            self.desmapear(indice);
+        }
+        resultado
+    }
+
+    /// Desmapeia a textura da vaga, se estiver mapeada. Erro aqui não tem o que
+    /// fazer além de seguir (o próximo map da mesma textura avisaria).
+    fn desmapear(&mut self, indice: usize) {
+        let Some(vaga) = self.vagas.get_mut(indice) else {
+            return;
+        };
+        if vaga.mapeado.is_null() {
+            return;
+        }
+        if let Some(desmapear) = self.api.nvEncUnmapInputResource {
+            // SAFETY: recurso mapeado nesta sessão, desmapeado uma única vez.
+            let _ = unsafe { desmapear(self.sessao, vaga.mapeado) };
+        }
+        vaga.mapeado = ptr::null_mut();
+    }
+
     /// Entrega um quadro à GPU e volta sem esperar a codificação. `numero` volta junto
     /// com o quadro codificado; `forcar_chave` pede um quadro-chave agora.
     ///
@@ -644,13 +812,38 @@ impl EncoderNvenc {
             return Err(ErroNvenc::FilaCheia);
         }
         let indice = self.proxima;
-        let vaga = self.vagas.get(indice).ok_or(ErroNvenc::Tamanho)?;
-        let (entrada, saida) = (vaga.entrada, vaga.saida);
-        let evento = vaga.evento.as_ref().map_or(ptr::null_mut(), |e| e.0.0);
+        let entrada = self.vagas.get(indice).ok_or(ErroNvenc::Tamanho)?.entrada;
+        if entrada.is_null() {
+            return Err(ErroNvenc::EntradaErrada);
+        }
 
         let inicio_copia = Instant::now();
         let pitch = self.copiar_entrada(entrada, quadro)?;
         let tempo_copia = inicio_copia.elapsed();
+        self.codificar(
+            indice,
+            entrada,
+            nv::_NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_NV12,
+            pitch,
+            tempo_copia,
+            (numero, carimbo_us, forcar_chave),
+        )
+    }
+
+    /// Manda a vaga `indice` para a GPU com a imagem em `entrada` e avança a fila.
+    /// Comum aos dois caminhos: buffer NV12 preenchido pela CPU ou textura mapeada.
+    fn codificar(
+        &mut self,
+        indice: usize,
+        entrada: nv::NV_ENC_INPUT_PTR,
+        formato: nv::NV_ENC_BUFFER_FORMAT,
+        pitch: u32,
+        tempo_copia: Duration,
+        (numero, carimbo_us, forcar_chave): (u64, u64, bool),
+    ) -> Result<(), ErroNvenc> {
+        let vaga = self.vagas.get(indice).ok_or(ErroNvenc::Tamanho)?;
+        let saida = vaga.saida;
+        let evento = vaga.evento.as_ref().map_or(ptr::null_mut(), |e| e.0.0);
         let enviado_em = Instant::now();
 
         let mut imagem: nv::NV_ENC_PIC_PARAMS = zerada();
@@ -661,7 +854,7 @@ impl EncoderNvenc {
         imagem.inputBuffer = entrada;
         imagem.outputBitstream = saida;
         imagem.completionEvent = evento;
-        imagem.bufferFmt = nv::_NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_NV12;
+        imagem.bufferFmt = formato;
         imagem.pictureStruct = nv::_NV_ENC_PIC_STRUCT_NV_ENC_PIC_STRUCT_FRAME;
         imagem.inputTimeStamp = carimbo_us;
         imagem.frameIdx = self.indice;
@@ -734,7 +927,10 @@ impl EncoderNvenc {
                 return Ok(None);
             }
         }
-        let mut codificado = self.ler_saida(saida)?;
+        let lido = self.ler_saida(saida);
+        // A GPU terminou de ler a textura: ela volta a ficar livre para desenhar.
+        self.desmapear(indice);
+        let mut codificado = lido?;
         let vaga = self.vagas.get(indice).ok_or(ErroNvenc::Tamanho)?;
         codificado.numero = vaga.numero;
         codificado.tempo_copia = vaga.tempo_copia;
@@ -915,7 +1111,18 @@ impl Drop for EncoderNvenc {
         // Quadros ainda na GPU: espera cada um (no máximo ESPERA_MAXIMA) para o driver
         // não escrever num buffer já destruído.
         while self.em_andamento > 0 && matches!(self.receber(), Ok(Some(_))) {}
+        for indice in 0..self.vagas.len() {
+            self.desmapear(indice);
+        }
         for vaga in &mut self.vagas {
+            if !vaga.registrado.is_null() {
+                if let Some(tirar) = self.api.nvEncUnregisterResource {
+                    // SAFETY: recurso registrado nesta sessão, já desmapeado acima,
+                    // tirado uma única vez e antes de a textura ser liberada.
+                    let _ = unsafe { tirar(self.sessao, vaga.registrado) };
+                }
+                vaga.registrado = ptr::null_mut();
+            }
             if let (true, Some(evento), Some(tirar)) = (
                 vaga.evento_registrado,
                 vaga.evento.as_ref(),

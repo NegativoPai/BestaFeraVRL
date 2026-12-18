@@ -21,10 +21,23 @@ Opções:
   --fps N               quadros por segundo, 30 a 144. Padrão: 72
   --mbps N              taxa de bits em megabits por segundo, 1 a 200. Padrão: 30
   --segundos N          para depois de N segundos. Padrão: roda até fechar (Ctrl+C)
+  --cena sala|padrao    sala: sala 3D desenhada na placa e entregue direto ao NVENC.
+                        padrao: barras e quadrado feitos na CPU (o teste antigo).
+                        Padrão: sala
   --detalhe             põe ruído no quarto de baixo da imagem, para a taxa de bits
-                        chegar ao --mbps e testar a rede com carga de verdade
+                        chegar ao --mbps e testar a rede com carga de verdade.
+                        Só vale para --cena padrao (e liga ela se --cena não vier)
   --ajuda               mostra este texto
 ";
+
+/// Que imagem o servidor gera.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Imagem {
+    /// Sala 3D desenhada na GPU (D3D11) e entregue ao NVENC sem passar pela CPU.
+    Sala,
+    /// Barras e quadrado gerados na CPU em NV12 (teste da fase 1).
+    Padrao,
+}
 
 /// Opções já conferidas.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +56,9 @@ pub struct Opcoes {
     pub bits_por_segundo: u32,
     /// Duração, se pedida.
     pub segundos: Option<u32>,
-    /// Imagem com ruído (taxa de bits real).
+    /// Que imagem gerar.
+    pub imagem: Imagem,
+    /// Imagem com ruído (taxa de bits real). Só com [`Imagem::Padrao`].
     pub detalhe: bool,
 }
 
@@ -70,6 +85,7 @@ pub fn ler(argumentos: impl IntoIterator<Item = String>) -> Result<Pedido, Strin
     let mut mbps = 30;
     let mut segundos = None;
     let mut detalhe = false;
+    let mut imagem = None;
 
     let mut lista = argumentos.into_iter();
     while let Some(opcao) = lista.next() {
@@ -97,6 +113,13 @@ pub fn ler(argumentos: impl IntoIterator<Item = String>) -> Result<Pedido, Strin
             "--fps" => fps = numero(&opcao, &valor, 30, 144)?,
             "--mbps" => mbps = numero(&opcao, &valor, 1, 200)?,
             "--segundos" => segundos = Some(numero(&opcao, &valor, 1, 86_400)?),
+            "--cena" => {
+                imagem = Some(match valor.as_str() {
+                    "sala" => Imagem::Sala,
+                    "padrao" => Imagem::Padrao,
+                    _ => return Err(format!("cena desconhecida: {valor} (use sala ou padrao)")),
+                });
+            }
             _ => return Err(format!("opção desconhecida: {opcao} (veja --ajuda)")),
         }
     }
@@ -105,6 +128,14 @@ pub fn ler(argumentos: impl IntoIterator<Item = String>) -> Result<Pedido, Strin
     if largura % 2 != 0 || altura % 2 != 0 {
         return Err("--largura e --altura precisam ser pares".into());
     }
+    let imagem = match (imagem, detalhe) {
+        (Some(Imagem::Sala), true) => {
+            return Err("--detalhe só vale para --cena padrao".into());
+        }
+        (Some(escolhida), _) => escolhida,
+        (None, true) => Imagem::Padrao,
+        (None, false) => Imagem::Sala,
+    };
     Ok(Pedido::Rodar(Opcoes {
         destino,
         codec,
@@ -113,6 +144,7 @@ pub fn ler(argumentos: impl IntoIterator<Item = String>) -> Result<Pedido, Strin
         fps,
         bits_por_segundo: mbps.saturating_mul(1_000_000),
         segundos,
+        imagem,
         detalhe,
     }))
 }
@@ -164,6 +196,7 @@ mod testes {
         assert_eq!((o.largura, o.altura, o.fps), (2880, 1504, 72));
         assert_eq!(o.bits_por_segundo, 30_000_000);
         assert_eq!(o.segundos, None);
+        assert_eq!(o.imagem, Imagem::Sala);
         assert!(!o.detalhe);
     }
 
@@ -182,6 +215,21 @@ mod testes {
             (1920, 1080, 90, Some(10))
         );
         assert!(o.detalhe);
+        assert_eq!(o.imagem, Imagem::Padrao);
+    }
+
+    #[test]
+    fn cena() {
+        for (texto, esperada) in [
+            ("--destino 10.0.0.2 --cena sala", Imagem::Sala),
+            ("--destino 10.0.0.2 --cena padrao", Imagem::Padrao),
+            ("--destino 10.0.0.2 --cena padrao --detalhe", Imagem::Padrao),
+        ] {
+            let Pedido::Rodar(o) = ler(args(texto)).unwrap() else {
+                unreachable!()
+            };
+            assert_eq!(o.imagem, esperada, "{texto}");
+        }
     }
 
     #[test]
@@ -196,6 +244,8 @@ mod testes {
             "--destino 192.168.0.2 --fps 500",
             "--destino 192.168.0.2 --mbps",
             "--destino 192.168.0.2 --qualquer 1",
+            "--destino 192.168.0.2 --cena cubo",
+            "--destino 192.168.0.2 --cena sala --detalhe",
         ] {
             assert!(ler(args(errado)).is_err(), "{errado}");
         }

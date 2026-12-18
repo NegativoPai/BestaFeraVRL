@@ -1,6 +1,6 @@
 [package]
 name = "bestafera-servidor"
-description = "Servidor do BestaFeraVRL no PC (fase 1: imagem de teste pelo NVENC)"
+description = "Servidor do BestaFeraVRL no PC (fase 1: sala 3D de teste pelo NVENC)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,13 +18,15 @@ windows = { version = "0.101", features = [
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
     "Win32_Security",
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
 ] }
 
 # Mesmas regras do workspace, com uma diferença: `unsafe_code` é "deny" (e não
-# "forbid") para que só o módulo encoder/nvenc.rs possa liberar, explicando cada uso.
+# "forbid") para que só encoder/nvenc.rs e cena/d3d.rs possam liberar, explicando cada
+# uso.
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"

@@ -1,8 +1,10 @@
 @echo off
 rem Teste da fase 1 no oculos: abre o app, descobre o IP do oculos pelo cabo e manda
-rem 60 segundos de imagem de teste do PC pela rede Wi-Fi. Os numeros do oculos
+rem 60 segundos de imagem de teste do PC pela rede Wi-Fi (sala 3D feita na placa). Os numeros do oculos
 rem aparecem numa segunda janela e, no fim, ficam salvos em log-oculos.txt.
-rem Uso: "TESTAR OCULOS.bat" [h264 ou hevc] [detalhe]
+rem Uso: "TESTAR OCULOS.bat" [h264 ou hevc] [padrao ou detalhe]
+rem   padrao  = barras de teste antigas, feitas na CPU, no lugar da sala 3D.
+rem   detalhe = barras com ruido, para a taxa de bits chegar aos 30 Mbps pedidos.
 rem Precisa: app instalado (INSTALAR OCULOS.bat), cabo USB, PC e oculos na mesma rede.
 setlocal
 set "PASTA=%~dp0"
@@ -12,7 +14,8 @@ set "CODEC=%~1"
 if "%CODEC%"=="" set "CODEC=h264"
 if /i not "%CODEC%"=="hevc" if /i not "%CODEC%"=="h264" (echo Codec invalido: use h264 ou hevc. & pause & exit /b 1)
 set "EXTRA="
-if /i "%~2"=="detalhe" set "EXTRA=--detalhe"
+if /i "%~2"=="padrao" set "EXTRA=--cena padrao"
+if /i "%~2"=="detalhe" set "EXTRA=--cena padrao --detalhe"
 
 set "ADB=%~dp0platform-tools\adb.exe"
 if not exist "%ADB%" for /f "delims=" %%a in ('where adb 2^>nul') do set "ADB=%%a"
