@@ -142,14 +142,16 @@ fn criar_tela(
         next: ptr::null(),
         create_flags: xr::SwapchainCreateFlags::EMPTY,
         usage_flags: xr::SwapchainUsageFlags::EMPTY,
-        // Formato, amostras e mipmaps são ignorados para superfície Android.
+        // A especificação do XR_KHR_android_surface_swapchain exige zero nestes cinco
+        // campos (quem decide o formato é o produtor da superfície, aqui o MediaCodec).
+        // Com 1, o óculos recusa com ERROR_VALIDATION_FAILURE.
         format: 0,
-        sample_count: 1,
+        sample_count: 0,
         width: LARGURA_VIDEO,
         height: ALTURA_VIDEO,
-        face_count: 1,
-        array_size: 1,
-        mip_count: 1,
+        face_count: 0,
+        array_size: 0,
+        mip_count: 0,
     };
     let mut handle = xr::sys::Swapchain::NULL;
     let mut superficie: xr::sys::platform::jobject = ptr::null_mut();
