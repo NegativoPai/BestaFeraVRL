@@ -5,7 +5,7 @@
 #
 # Precisa de: ANDROID_NDK_HOME (NDK), ANDROID_HOME (SDK), JDK 17+, `gradle` no PATH
 # e o alvo do Rust: rustup target add aarch64-linux-android
-# Saída: android/app/build/outputs/apk/debug/app-debug.apk
+# Saída: android/app/build/outputs/apk/debug/app-debug.apk (conferido no fim)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -24,5 +24,23 @@ rm -rf android/app/src/main/jniLibs
 mkdir -p "$DESTINO"
 cp "target/$ALVO/release/libbestafera_oculos.so" "$DESTINO/"
 
+# Confere a biblioteca: o Android só abre a NativeActivity se ela exportar
+# ANativeActivity_onCreate.
+READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+"$READELF" --dyn-syms "$DESTINO/libbestafera_oculos.so" | grep -q ' ANativeActivity_onCreate$' \
+    || { echo "libbestafera_oculos.so não exporta ANativeActivity_onCreate" >&2; exit 1; }
+
 gradle -p android --no-daemon assembleDebug
-ls -l android/app/build/outputs/apk/debug/app-debug.apk
+APK=android/app/build/outputs/apk/debug/app-debug.apk
+ls -l "$APK"
+
+# Confere o APK: as duas bibliotecas (app e loader do OpenXR) e nenhum código Java.
+CONTEUDO=$(unzip -l "$APK")
+for arquivo in lib/arm64-v8a/libbestafera_oculos.so lib/arm64-v8a/libopenxr_loader.so; do
+    grep -q " $arquivo\$" <<<"$CONTEUDO" || { echo "faltou $arquivo no APK" >&2; exit 1; }
+done
+if grep -q '\.dex$' <<<"$CONTEUDO"; then
+    echo "o APK tem código Java (.dex), mas o app é só nativo" >&2
+    exit 1
+fi
+echo "APK conferido: $APK"
