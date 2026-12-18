@@ -32,7 +32,20 @@ SIMBOLOS=$("$READELF" --dyn-syms "$DESTINO/libbestafera_oculos.so")
 grep -q ' ANativeActivity_onCreate$' <<<"$SIMBOLOS" \
     || { echo "libbestafera_oculos.so não exporta ANativeActivity_onCreate" >&2; exit 1; }
 
-gradle -p android --no-daemon assembleDebug
+# O Maven Central às vezes responde 429 (muitos pedidos) para os runners do GitHub,
+# que dividem IPs. Tenta de novo até 3 vezes, esperando 30 s e depois 60 s.
+for tentativa in 1 2 3; do
+    if gradle -p android --no-daemon assembleDebug; then
+        break
+    fi
+    if [ "$tentativa" -eq 3 ]; then
+        echo "o Gradle falhou 3 vezes" >&2
+        exit 1
+    fi
+    espera=$((tentativa * 30))
+    echo "Gradle falhou (tentativa $tentativa); tentando de novo em ${espera} s" >&2
+    sleep "$espera"
+done
 APK=android/app/build/outputs/apk/debug/app-debug.apk
 ls -l "$APK"
 
