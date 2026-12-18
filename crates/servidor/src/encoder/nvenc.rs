@@ -666,7 +666,9 @@ impl EncoderNvenc {
         imagem.inputTimeStamp = carimbo_us;
         imagem.frameIdx = self.indice;
         if forcar_chave {
-            imagem.encodePicFlags = nv::_NV_ENC_PIC_FLAGS_NV_ENC_PIC_FLAG_FORCEIDR;
+            // IDR com SPS/PPS junto: o óculos consegue começar a decodificar só com ele.
+            imagem.encodePicFlags = nv::_NV_ENC_PIC_FLAGS_NV_ENC_PIC_FLAG_FORCEIDR
+                | nv::_NV_ENC_PIC_FLAGS_NV_ENC_PIC_FLAG_OUTPUT_SPSPPS;
         }
         self.indice = self.indice.wrapping_add(1);
 

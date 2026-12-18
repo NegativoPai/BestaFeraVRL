@@ -10,6 +10,8 @@
 mod argumentos;
 // Fora do Windows o encoder não existe; os módulos continuam compilando e testados.
 #[cfg_attr(not(windows), allow(dead_code))]
+mod chave;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod encoder;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod latencia;
@@ -81,7 +83,16 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
     // A medição de latência usa a mesma porta (o óculos responde para ela) numa
     // thread própria, para nunca atrasar o envio do vídeo.
     let medidor = std::sync::Arc::new(std::sync::Mutex::new(latencia::Medidor::new()));
-    let _medicao = Medicao::iniciar(&socket, inicio, std::sync::Arc::clone(&medidor))?;
+    // O óculos pede quadro-chave quando um quadro some; a thread da medição recebe
+    // o pedido e o laço do vídeo atende, com limite de frequência.
+    let pedido_chave = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _medicao = Medicao::iniciar(
+        &socket,
+        inicio,
+        std::sync::Arc::clone(&medidor),
+        std::sync::Arc::clone(&pedido_chave),
+    )?;
+    let mut limite_chave = chave::LimiteChave::new();
 
     println!(
         "Mandando {} {}x{} a {} qps, {} Mbps para {} (Ctrl+C para parar)",
@@ -161,8 +172,16 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
         gerador.preencher(numero, &mut quadro, opcoes.detalhe);
         let tempo_gerar = antes.elapsed();
         let carimbo_us = u64::try_from(inicio.elapsed().as_micros()).unwrap_or(u64::MAX);
+        if pedido_chave.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            limite_chave.pedido();
+        }
+        let pedido_atendido = limite_chave.forcar(Instant::now());
+        if pedido_atendido {
+            saida.relatorio.chaves_pedidas = saida.relatorio.chaves_pedidas.saturating_add(1);
+        }
+        let forcar_chave = numero == 0 || pedido_atendido;
         encoder
-            .enviar(&quadro, numero, carimbo_us, numero == 0)
+            .enviar(&quadro, numero, carimbo_us, forcar_chave)
             .map_err(|e| e.to_string())?;
         saida.na_gpu.push_back((numero, antes, tempo_gerar));
     }
@@ -237,6 +256,8 @@ struct Relatorio {
     falhas_envio: u32,
     /// Vezes em que as vagas do encoder estavam todas ocupadas (GPU atrasada).
     fila_cheia: u32,
+    /// Quadros-chave forçados a pedido do óculos.
+    chaves_pedidas: u32,
 }
 
 #[cfg(windows)]
@@ -252,6 +273,7 @@ impl Relatorio {
             total: std::time::Duration::ZERO,
             falhas_envio: 0,
             fila_cheia: 0,
+            chaves_pedidas: 0,
         }
     }
 
@@ -280,14 +302,15 @@ impl Relatorio {
         let mbps = (self.bytes as f64) * 8.0 / segundos / 1_000_000.0;
         let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0 / f64::from(self.quadros);
         println!(
-            "{:.1} qps | {mbps:.1} Mbps | ms/quadro: gerar {:.2}, copiar {:.2}, GPU {:.2}, total {:.2} | falhas de envio {} | fila cheia {}",
+            "{:.1} qps | {mbps:.1} Mbps | ms/quadro: gerar {:.2}, copiar {:.2}, GPU {:.2}, total {:.2} | falhas de envio {} | fila cheia {} | chaves pedidas {}",
             f64::from(self.quadros) / segundos,
             ms(self.gerar),
             ms(self.copia),
             ms(self.gpu),
             ms(self.total),
             self.falhas_envio,
-            self.fila_cheia
+            self.fila_cheia,
+            self.chaves_pedidas
         );
         *self = Self::new(std::time::Instant::now());
     }
@@ -320,6 +343,7 @@ impl Medicao {
         socket: &std::net::UdpSocket,
         inicio: std::time::Instant,
         medidor: std::sync::Arc<std::sync::Mutex<latencia::Medidor>>,
+        pedido_chave: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<Self, String> {
         let socket = socket
             .try_clone()
@@ -332,7 +356,7 @@ impl Medicao {
         let parar_thread = std::sync::Arc::clone(&parar);
         let thread = std::thread::Builder::new()
             .name("latencia".into())
-            .spawn(move || medir(&socket, inicio, &medidor, &parar_thread))
+            .spawn(move || medir(&socket, inicio, &medidor, &pedido_chave, &parar_thread))
             .map_err(|e| format!("não abri a medição de latência: {e}"))?;
         Ok(Self {
             parar,
@@ -357,6 +381,7 @@ fn medir(
     socket: &std::net::UdpSocket,
     inicio: std::time::Instant,
     medidor: &std::sync::Mutex<latencia::Medidor>,
+    pedido_chave: &std::sync::atomic::AtomicBool,
     parar: &std::sync::atomic::AtomicBool,
 ) {
     use bestafera_protocolo::controle::{Mensagem, TAMANHO_TEMPOS};
@@ -412,6 +437,9 @@ fn medir(
                             m.tempos(&tempos, agora_us);
                         }
                         // Ping vindo do óculos ou lixo: ignora.
+                        Some(Mensagem::PedirChave(_)) => {
+                            pedido_chave.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
                         Some(Mensagem::Ping(_)) | None => {}
                     }
                 }
