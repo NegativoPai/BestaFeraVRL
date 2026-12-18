@@ -176,6 +176,11 @@ fn receber(opcoes: &Opcoes) -> Result<(), String> {
         let Some(datagrama) = buffer.get(..tamanho) else {
             continue;
         };
+        // Pings da medição de latência: só o app do óculos responde; aqui são
+        // ignorados (e não contam como datagrama recusado).
+        if bestafera_protocolo::controle::e_controle(datagrama) {
+            continue;
+        }
         bytes_no_segundo = bytes_no_segundo.saturating_add(tamanho);
         if let Ok(Some(quadro)) = remontador.receber(datagrama) {
             let novo_total =

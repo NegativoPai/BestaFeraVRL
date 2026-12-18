@@ -72,6 +72,12 @@ pub fn abrir(
     extensoes.khr_android_create_instance = true;
     extensoes.khr_opengl_es_enable = true;
     extensoes.khr_android_surface_swapchain = true;
+    // Opcional: converte a hora do OpenXR para o relógio do sistema, para estimar
+    // quando cada quadro aparece. Sem ela, a medição sai sem a etapa "até a tela".
+    extensoes.khr_convert_timespec_time = disponiveis.khr_convert_timespec_time;
+    if !disponiveis.khr_convert_timespec_time {
+        crate::registro::info("sem XR_KHR_convert_timespec_time: latência sem a etapa até a tela");
+    }
 
     let instancia = entrada
         .create_instance(
@@ -125,6 +131,17 @@ pub fn abrir(
         },
         janela,
     ))
+}
+
+impl Xr {
+    /// Quanto falta, em ns, de agora até `tempo` (hora do OpenXR). `None` sem a
+    /// extensão de conversão de relógio, se a hora já passou ou se der erro.
+    pub fn falta_ns(&self, tempo: xr::Time) -> Option<u64> {
+        // `Instance::now` entra em pânico sem a extensão: confere antes.
+        self.instancia.exts().khr_convert_timespec_time.as_ref()?;
+        let agora = self.instancia.now().ok()?;
+        u64::try_from(tempo.as_nanos().checked_sub(agora.as_nanos())?).ok()
+    }
 }
 
 /// Cria o swapchain ligado a uma superfície Android e a janela nativa dela.

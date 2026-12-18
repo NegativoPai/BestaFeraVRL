@@ -13,8 +13,15 @@
 //!
 //! Os números de cada segundo saem no log do Android (`adb logcat -s BestaFeraVRL`).
 //!
-//! Só [`portao`] e [`tela`] existem fora do Android, para os testes rodarem no CI.
+//! O app também devolve ao PC, por quadro, quanto tempo ele passou em cada etapa
+//! dentro do óculos ([`bestafera_protocolo::controle`]), e responde aos pings do PC.
+//! Com isso o PC calcula a latência de ponta a ponta.
+//!
+//! Só [`chegada`], [`exibicao`], [`portao`] e [`tela`] existem fora do Android, para
+//! os testes rodarem no CI.
 
+pub mod chegada;
+pub mod exibicao;
 pub mod portao;
 pub mod tela;
 

@@ -1,7 +1,7 @@
 @echo off
 rem Teste da fase 1 no oculos: abre o app, descobre o IP do oculos pelo cabo e manda
 rem 60 segundos de imagem de teste do PC pela rede Wi-Fi. Os numeros do oculos
-rem aparecem numa segunda janela (log do app).
+rem aparecem numa segunda janela e, no fim, ficam salvos em log-oculos.txt.
 rem Uso: "TESTAR OCULOS.bat" [h264 ou hevc] [detalhe]
 rem Precisa: app instalado (INSTALAR OCULOS.bat), cabo USB, PC e oculos na mesma rede.
 setlocal
@@ -29,10 +29,16 @@ echo IP do oculos: %IP%
 rem Abre o app e o log dele numa janela separada.
 "%ADB%" logcat -c
 "%ADB%" shell am start -n io.github.negativopai.bestaferavrl/android.app.NativeActivity < nul >nul
-start "BestaFeraVRL - log do oculos" "%ADB%" logcat -s BestaFeraVRL
+rem cmd /k mantem a janela aberta mesmo se o logcat sair, para o erro ficar visivel.
+start "BestaFeraVRL - log do oculos" cmd /k ""%ADB%" logcat -s BestaFeraVRL"
 echo Coloque o oculos. O video comeca em 5 segundos e dura 60.
 timeout /t 5 /nobreak >nul
 "%PASTA%bestafera-servidor.exe" --destino %IP% --codec %CODEC% --segundos 60 %EXTRA%
 echo.
-echo Fim. Copie as ultimas linhas das duas janelas e mande para revisar.
+rem Salva o log do oculos num arquivo, mesmo que a janela de log nao tenha aberto.
+set "LOG=%~dp0log-oculos.txt"
+"%ADB%" logcat -d -v time BestaFeraVRL:V AndroidRuntime:E DEBUG:V libc:E OpenXR:V *:E > "%LOG%"
+echo Log do oculos salvo em: %LOG%
+start "" notepad "%LOG%"
+echo Fim. Mande as ultimas linhas desta janela e o log-oculos.txt para revisar.
 pause
