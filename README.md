@@ -17,7 +17,9 @@ Free, open source PC VR streaming, by **NegativoPai**. A server on the PC sends 
 
 ## Open source, and you are welcome to help
 
-MIT license. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. Security problems are reported privately, as explained in [SECURITY.md](SECURITY.md). Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md). Forks are welcome, but the name and logo are not part of the license: see [TRADEMARK.md](TRADEMARK.md).
+Architecture: [docs/ARQUITETURA.md](docs/ARQUITETURA.md) (Portuguese) and [docs/CODE-MAP.md](docs/CODE-MAP.md) (English code map).
+
+MIT license. Read [CONTRIBUTING.md](.github/CONTRIBUTING.md) before opening a pull request. Security problems are reported privately, as explained in [SECURITY.md](.github/SECURITY.md). Everyone here follows the [code of conduct](.github/CODE_OF_CONDUCT.md). Forks are welcome, but the name and logo are not part of the license: see [TRADEMARK.md](docs/TRADEMARK.md).
 
 ## How this project is made (AI transparency)
 
@@ -44,7 +46,9 @@ Streaming de PCVR grátis e de código aberto, feito pelo **NegativoPai**. Um se
 
 ### Código aberto: quem quiser ajudar tem liberdade
 
-Licença MIT. Antes de abrir um pull request, leia o [CONTRIBUTING.md](CONTRIBUTING.md). Falhas de segurança são relatadas em particular, como explica o [SECURITY.md](SECURITY.md). Todo mundo aqui segue o [código de conduta](CODE_OF_CONDUCT.md). Forks são bem-vindos, mas o nome e a logo não fazem parte da licença: veja o [TRADEMARK.md](TRADEMARK.md).
+A arquitetura está em [docs/ARQUITETURA.md](docs/ARQUITETURA.md) e o que mudou em cada versão no [CHANGELOG.md](CHANGELOG.md).
+
+Licença MIT. Antes de abrir um pull request, leia o [CONTRIBUTING.md](.github/CONTRIBUTING.md). Falhas de segurança são relatadas em particular, como explica o [SECURITY.md](.github/SECURITY.md). Todo mundo aqui segue o [código de conduta](.github/CODE_OF_CONDUCT.md). Forks são bem-vindos, mas o nome e a logo não fazem parte da licença: veja o [TRADEMARK.md](docs/TRADEMARK.md).
 
 ### Como o projeto é feito (transparência sobre IA)
 
