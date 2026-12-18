@@ -167,7 +167,17 @@ fn criar_tela(
     };
     if resultado.into_raw() < 0 || superficie.is_null() {
         return Err(format!(
-            "OpenXR não criou a superfície da tela: {resultado:?}"
+            "OpenXR não criou a superfície da tela: {resultado:?} (pedido: {}x{}, formato {}, \
+             amostras {}, faces {}, camadas {}, mipmaps {}, uso {:?}, criação {:?})",
+            info.width,
+            info.height,
+            info.format,
+            info.sample_count,
+            info.face_count,
+            info.array_size,
+            info.mip_count,
+            info.usage_flags,
+            info.create_flags
         ));
     }
     // SAFETY: `handle` acabou de ser criado nesta sessão e passa a ter um dono só
