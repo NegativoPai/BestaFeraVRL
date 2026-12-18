@@ -107,6 +107,7 @@ impl Retorno<'_> {
         let Some(Mensagem::Ping(ping)) = Mensagem::ler(datagrama) else {
             return;
         };
+        contadores.pings = contadores.pings.saturating_add(1);
         if self
             .ultimo_pong
             .is_some_and(|antes| agora.saturating_duration_since(antes) < INTERVALO_PONG)
@@ -175,6 +176,7 @@ fn laco(
                         remontador.reiniciar();
                         portao.reiniciar();
                         chegada.reiniciar();
+                        contadores.ultimo_id = None;
                     }
                     origem = Some((ip, agora));
                     retorno.destino = Some(de);
@@ -227,6 +229,15 @@ fn tratar_quadro(
     contadores: &mut Contadores,
 ) -> Result<(), String> {
     contadores.recebidos = contadores.recebidos.saturating_add(1);
+    // Quadros que nunca chegaram (nenhuma fatia): o remontador não os vê, então
+    // conta pelo pulo no número. Pulo enorme é troca de PC ou reinício, não perda.
+    if let Some(anterior) = contadores.ultimo_id {
+        let pulo = quadro.id_quadro.wrapping_sub(anterior).wrapping_sub(1);
+        if pulo < 1_000 {
+            contadores.sumidos = contadores.sumidos.saturating_add(pulo);
+        }
+    }
+    contadores.ultimo_id = Some(quadro.id_quadro);
     if !portao.deixar_passar(quadro.id_quadro, quadro.quadro_chave) {
         contadores.pulados = contadores.pulados.saturating_add(1);
         return Ok(());
@@ -442,6 +453,12 @@ struct Contadores {
     /// Quadros mostrados com os tempos medidos (base das médias).
     medidos: u32,
     pongs: u32,
+    /// Pings válidos recebidos do PC atual (antes do limite de pongs).
+    pings: u32,
+    /// Quadros que não chegaram com nenhuma fatia (pulo no número).
+    sumidos: u32,
+    /// Último quadro completo, para achar os sumidos (passa de um segundo ao outro).
+    ultimo_id: Option<u32>,
     falhas_retorno: u32,
     perdidos_antes: u64,
 }
@@ -463,6 +480,9 @@ impl Contadores {
             exibir_medidos: 0,
             medidos: 0,
             pongs: 0,
+            pings: 0,
+            sumidos: 0,
+            ultimo_id: None,
             falhas_retorno: 0,
             perdidos_antes: 0,
         }
@@ -491,20 +511,24 @@ impl Contadores {
                 "sem previsão".into()
             };
             registro::info(&format!(
-                "recebidos {:.1} qps | mostrados {:.1} qps | {mbps:.1} Mbps | ms/quadro: chegada {:.2}, decodificar {:.2}, até mostrar {:.2}, até a tela {exibir} | perdidos {perdidos} | pulados {} | descartados {} | de fora {} | pongs {} | falhas de retorno {}",
+                "recebidos {:.1} qps | mostrados {:.1} qps | {mbps:.1} Mbps | ms/quadro: chegada {:.2}, decodificar {:.2}, até mostrar {:.2}, até a tela {exibir} | perdidos {perdidos} | sumidos {} | pulados {} | descartados {} | de fora {} | pings {} | pongs {} | falhas de retorno {}",
                 f64::from(self.recebidos) / segundos,
                 f64::from(self.mostrados) / segundos,
                 media(self.chegada, self.medidos),
                 media(self.decodificar, self.medidos),
                 media(self.ate_mostrar, self.medidos),
+                self.sumidos,
                 self.pulados,
                 self.descartados,
                 self.de_fora,
+                self.pings,
                 self.pongs,
                 self.falhas_retorno
             ));
         }
+        let ultimo_id = self.ultimo_id;
         *self = Self::new();
         self.perdidos_antes = perdidos_total;
+        self.ultimo_id = ultimo_id;
     }
 }
