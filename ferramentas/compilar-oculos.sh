@@ -27,7 +27,9 @@ cp "target/$ALVO/release/libbestafera_oculos.so" "$DESTINO/"
 # Confere a biblioteca: o Android só abre a NativeActivity se ela exportar
 # ANativeActivity_onCreate.
 READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-"$READELF" --dyn-syms "$DESTINO/libbestafera_oculos.so" | grep -q ' ANativeActivity_onCreate$' \
+# (saída guardada antes: grep -q num pipe pode cortar o readelf e o pipefail acusar erro)
+SIMBOLOS=$("$READELF" --dyn-syms "$DESTINO/libbestafera_oculos.so")
+grep -q ' ANativeActivity_onCreate$' <<<"$SIMBOLOS" \
     || { echo "libbestafera_oculos.so não exporta ANativeActivity_onCreate" >&2; exit 1; }
 
 gradle -p android --no-daemon assembleDebug
