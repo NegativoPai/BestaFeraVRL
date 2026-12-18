@@ -16,7 +16,7 @@ crates/
   servidor/           PC server
     argumentos.rs       command-line options
     padrao.rs           animated NV12 test pattern
-    encoder/nvenc.rs    NVENC encoder (Windows, D3D11; the only unsafe code)
+    encoder/nvenc.rs    NVENC encoder (Windows, D3D11, async with 3 slots; the only unsafe code)
   receptor-teste/     plays the headset's role on the PC: receive and save the video
     annexb.rs           split H.264/HEVC into NAL units, check parameter sets
     decodificar.rs      decode one keyframe with Windows Media Foundation (the only unsafe code here)
@@ -47,3 +47,6 @@ docs/                 architecture, trademark policy
 | destino, origem | destination, source |
 | receptor | receiver |
 | codificar, quadro codificado | encode, encoded frame |
+| vaga, em andamento | slot, in flight |
+| evento, temporizador, prazo | event, timer, deadline |
+| fila cheia | queue full |
