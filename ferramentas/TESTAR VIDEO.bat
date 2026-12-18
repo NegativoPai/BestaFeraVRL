@@ -1,7 +1,7 @@
 @echo off
 rem Teste da fase 1 sem o oculos: o receptor de teste roda nesta mesma janela, o servidor
 rem manda 10 segundos de imagem de teste pelo NVENC para este mesmo PC (127.0.0.1), e o video
-rem fica gravado na pasta testes-video. Abra o arquivo no VLC para ver.
+rem fica gravado na pasta testes-video, junto com um PNG de um quadro (abre no visualizador de fotos).
 rem Uso: "TESTAR VIDEO.bat" [hevc ou h264] [detalhe]
 rem   detalhe = imagem com ruido, para a taxa de bits chegar aos 30 Mbps pedidos.
 rem Usa os .exe desta pasta (zip baixado do GitHub Actions) ou, se nao houver, os de target\release.
@@ -28,4 +28,5 @@ rem Espera o receptor terminar e mostrar o resumo dele.
 timeout /t 4 /nobreak >nul
 echo.
 echo Video gravado em: %SAIDA%
+if exist "%SAIDA%.png" (echo Imagem de um quadro: %SAIDA%.png & start "" "%SAIDA%.png")
 pause
