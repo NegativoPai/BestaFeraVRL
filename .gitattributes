@@ -3,3 +3,5 @@
 *.png binary
 *.ico binary
 *.jpg binary
+# .bat sempre com CRLF: o cmd lê errado arquivo com LF.
+*.bat text eol=crlf

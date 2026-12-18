@@ -1,0 +1,52 @@
+//! Codificação de vídeo na GPU.
+//!
+//! Fase 1: só NVENC (NVIDIA), e só no Windows. AMD (AMF) e Intel (QSV) entram depois,
+//! cada um com o seu módulo, atrás do mesmo jeito de usar.
+
+#[cfg(windows)]
+mod nvenc;
+
+#[cfg(windows)]
+pub use nvenc::EncoderNvenc;
+
+/// Codec de vídeo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Codec {
+    /// H.264 / AVC: funciona em tudo.
+    H264,
+    /// HEVC / H.265: melhor imagem com a mesma taxa de bits.
+    Hevc,
+}
+
+impl core::fmt::Display for Codec {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::H264 => "H.264",
+            Self::Hevc => "HEVC",
+        })
+    }
+}
+
+/// Configuração do encoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Configuracao {
+    /// Codec.
+    pub codec: Codec,
+    /// Largura em pixels (par).
+    pub largura: u32,
+    /// Altura em pixels (par).
+    pub altura: u32,
+    /// Quadros por segundo.
+    pub fps: u32,
+    /// Taxa de bits constante, em bits por segundo.
+    pub bits_por_segundo: u32,
+}
+
+/// Um quadro já codificado (H.264 ou HEVC em Annex B).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuadroCodificado {
+    /// Bytes do quadro.
+    pub dados: Vec<u8>,
+    /// `true` se é quadro-chave (IDR).
+    pub quadro_chave: bool,
+}

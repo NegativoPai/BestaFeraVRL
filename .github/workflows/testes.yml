@@ -35,6 +35,19 @@ jobs:
       - run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
+      # Gera os .exe da fase 1 para testar sem instalar o Rust (aba Actions > este run >
+      # Artifacts). Não é release: sem assinatura, some em 7 dias.
+      - run: cargo build --release --locked -p bestafera-servidor -p bestafera-receptor-teste
+      - run: |
+          New-Item -ItemType Directory -Force pacote | Out-Null
+          Copy-Item target/release/bestafera-servidor.exe, target/release/bestafera-receptor-teste.exe, "ferramentas/TESTAR VIDEO.bat", LICENSE pacote/
+        shell: pwsh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: bestafera-vrl-fase1-windows
+          path: pacote/
+          retention-days: 7
+          if-no-files-found: error
 
   linux:
     runs-on: ubuntu-latest

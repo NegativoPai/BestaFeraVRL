@@ -15,11 +15,13 @@
 
 mod cabecalho;
 mod fatiador;
+mod rede;
 mod remontador;
 
 pub use cabecalho::{Cabecalho, ErroPacote, MAGICO, TipoPacote, VERSAO, flags};
 pub use fatiador::{ErroFatiar, fatiar};
-pub use remontador::{Estatisticas, QuadroCompleto, Remontador};
+pub use rede::{PORTA_VIDEO_PADRAO, endereco_local};
+pub use remontador::{Estatisticas, LIMITE_PADRAO, QuadroCompleto, Remontador};
 
 /// Tamanho máximo de um datagrama do protocolo, em bytes, antes da criptografia.
 ///

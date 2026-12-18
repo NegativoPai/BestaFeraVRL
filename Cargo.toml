@@ -5,7 +5,7 @@
 # entram nos próximos pull requests e vão usar este mesmo código.
 [workspace]
 resolver = "3"
-members = ["crates/protocolo"]
+members = ["crates/protocolo", "crates/nvenc-sys", "crates/servidor", "crates/receptor-teste"]
 
 [workspace.package]
 version = "0.1.0"
