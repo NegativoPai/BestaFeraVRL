@@ -8,6 +8,9 @@
 //!   volta de um pacote pequeno.
 //! - [`Mensagem::Tempos`] (óculos → PC): mandado logo depois de cada quadro ir para
 //!   a tela, com quanto tempo o quadro passou em cada etapa dentro do óculos.
+//! - [`Mensagem::PedirChave`] (óculos → PC): um quadro sumiu e a tela está parada
+//!   esperando um quadro-chave; o PC manda um na hora em vez de esperar o próximo
+//!   da sequência normal (até 1 s).
 //!
 //! Formato (big-endian, tamanho exato por tipo; qualquer outro tamanho é recusado):
 //!
@@ -15,9 +18,10 @@
 //! |-------|----------|--------------------------------------------------|
 //! | 0..2  | mágico   | `"BV"`, o mesmo do vídeo                         |
 //! | 2     | versão   | [`VERSAO`]                                       |
-//! | 3     | tipo     | 2 = ping, 3 = pong, 4 = tempos                   |
+//! | 3     | tipo     | 2 = ping, 3 = pong, 4 = tempos, 5 = pedir chave  |
 //! | 4..   | campos   | ping/pong: 4 B sequência + 8 B hora do PC (µs)   |
 //! |       |          | tempos: veja [`TemposQuadro`] (4 + 8 + 5 × 4 B)  |
+//! |       |          | pedir chave: 4 B id do último quadro recebido    |
 //!
 //! Como no vídeo, ler nunca entra em pânico e não aloca memória.
 
@@ -29,6 +33,8 @@ const TIPO_PING: u8 = 2;
 const TIPO_PONG: u8 = 3;
 /// Código do tipo tempos no byte 3.
 const TIPO_TEMPOS: u8 = 4;
+/// Código do tipo pedir quadro-chave no byte 3.
+const TIPO_PEDIR_CHAVE: u8 = 5;
 
 /// Bytes do começo comum (mágico, versão, tipo).
 const INICIO: usize = 4;
@@ -38,6 +44,9 @@ pub const TAMANHO_PING: usize = INICIO + 4 + 8;
 
 /// Tamanho exato de uma mensagem de tempos, em bytes.
 pub const TAMANHO_TEMPOS: usize = INICIO + 4 + 8 + 5 * 4;
+
+/// Tamanho exato de um pedido de quadro-chave, em bytes.
+pub const TAMANHO_PEDIR_CHAVE: usize = INICIO + 4;
 
 /// Valor de [`TemposQuadro::exibir_us`] quando o óculos não sabe estimar a exibição.
 pub const DESCONHECIDO: u32 = u32::MAX;
@@ -84,6 +93,9 @@ pub enum Mensagem {
     Pong(Ping),
     /// Óculos → PC, depois de cada quadro mostrado.
     Tempos(TemposQuadro),
+    /// Óculos → PC: mande um quadro-chave agora. Leva o id do último quadro que
+    /// chegou ao óculos (só para o registro; o PC não depende dele).
+    PedirChave(u32),
 }
 
 /// `true` se o datagrama tem o começo de uma mensagem de medição (e não de vídeo).
@@ -94,7 +106,7 @@ pub enum Mensagem {
 pub fn e_controle(datagrama: &[u8]) -> bool {
     matches!(
         datagrama,
-        [m0, m1, VERSAO, TIPO_PING | TIPO_PONG | TIPO_TEMPOS, ..] if [*m0, *m1] == MAGICO
+        [m0, m1, VERSAO, TIPO_PING | TIPO_PONG | TIPO_TEMPOS | TIPO_PEDIR_CHAVE, ..] if [*m0, *m1] == MAGICO
     )
 }
 
@@ -111,6 +123,10 @@ impl Mensagem {
             TIPO_PING => ler_ping(resto).map(Self::Ping),
             TIPO_PONG => ler_ping(resto).map(Self::Pong),
             TIPO_TEMPOS => ler_tempos(resto).map(Self::Tempos),
+            TIPO_PEDIR_CHAVE => {
+                let id: &[u8; 4] = resto.try_into().ok()?;
+                Some(Self::PedirChave(u32::from_be_bytes(*id)))
+            }
             _ => None,
         }
     }
@@ -143,6 +159,10 @@ impl Mensagem {
                 ] {
                     saida.extend_from_slice(&valor.to_be_bytes());
                 }
+            }
+            Self::PedirChave(id) => {
+                saida.extend_from_slice(&[VERSAO, TIPO_PEDIR_CHAVE]);
+                saida.extend_from_slice(&id.to_be_bytes());
             }
         }
     }
@@ -231,12 +251,13 @@ mod testes {
             Mensagem::Ping(ping),
             Mensagem::Pong(ping),
             Mensagem::Tempos(tempos()),
+            Mensagem::PedirChave(u32::MAX),
         ] {
             let b = bytes(&m);
-            let esperado = if matches!(m, Mensagem::Tempos(_)) {
-                TAMANHO_TEMPOS
-            } else {
-                TAMANHO_PING
+            let esperado = match m {
+                Mensagem::Tempos(_) => TAMANHO_TEMPOS,
+                Mensagem::PedirChave(_) => TAMANHO_PEDIR_CHAVE,
+                Mensagem::Ping(_) | Mensagem::Pong(_) => TAMANHO_PING,
             };
             assert_eq!(b.len(), esperado);
             assert!(e_controle(&b));
@@ -252,6 +273,7 @@ mod testes {
                 enviado_us: 2,
             }),
             Mensagem::Tempos(tempos()),
+            Mensagem::PedirChave(3),
         ] {
             let b = bytes(&m);
             assert_eq!(Mensagem::ler(&b[..b.len() - 1]), None);
@@ -266,7 +288,7 @@ mod testes {
     #[test]
     fn recusa_cabecalho_errado() {
         let base = bytes(&Mensagem::Tempos(tempos()));
-        for (posicao, valor) in [(0, b'X'), (2, 9), (3, 1), (3, 5)] {
+        for (posicao, valor) in [(0, b'X'), (2, 9), (3, 1), (3, 6)] {
             let mut b = base.clone();
             b[posicao] = valor;
             assert_eq!(Mensagem::ler(&b), None, "byte {posicao}");

@@ -41,6 +41,7 @@ use ndk::native_window::NativeWindow;
 
 use crate::chegada::Chegada;
 use crate::exibicao::ProximaExibicao;
+use crate::pedido::Pedido;
 use crate::portao::Portao;
 use crate::registro;
 use crate::tela::{ALTURA_VIDEO, LARGURA_VIDEO};
@@ -143,6 +144,7 @@ fn laco(
     let mut origem: Option<(IpAddr, Instant)> = None;
     let mut contadores = Contadores::new();
     let mut chegada = Chegada::new();
+    let mut pedido = Pedido::new();
     let mut retorno = Retorno {
         socket: &socket,
         destino: None,
@@ -177,6 +179,7 @@ fn laco(
                         portao.reiniciar();
                         chegada.reiniciar();
                         contadores.ultimo_id = None;
+                        pedido = Pedido::new();
                     }
                     origem = Some((ip, agora));
                     retorno.destino = Some(de);
@@ -198,6 +201,12 @@ fn laco(
                             &mut decodificador,
                             &mut contadores,
                         )?;
+                        // Tela parada esperando quadro-chave: pede um ao PC agora.
+                        if pedido.pedir_agora(portao.esperando_chave(), agora_ns) {
+                            retorno
+                                .mandar(&Mensagem::PedirChave(quadro.id_quadro), &mut contadores);
+                            contadores.pedidos = contadores.pedidos.saturating_add(1);
+                        }
                     }
                 }
             }
@@ -455,6 +464,8 @@ struct Contadores {
     pongs: u32,
     /// Pings válidos recebidos do PC atual (antes do limite de pongs).
     pings: u32,
+    /// Pedidos de quadro-chave mandados ao PC.
+    pedidos: u32,
     /// Quadros que não chegaram com nenhuma fatia (pulo no número).
     sumidos: u32,
     /// Último quadro completo, para achar os sumidos (passa de um segundo ao outro).
@@ -481,6 +492,7 @@ impl Contadores {
             medidos: 0,
             pongs: 0,
             pings: 0,
+            pedidos: 0,
             sumidos: 0,
             ultimo_id: None,
             falhas_retorno: 0,
@@ -511,7 +523,7 @@ impl Contadores {
                 "sem previsão".into()
             };
             registro::info(&format!(
-                "recebidos {:.1} qps | mostrados {:.1} qps | {mbps:.1} Mbps | ms/quadro: chegada {:.2}, decodificar {:.2}, até mostrar {:.2}, até a tela {exibir} | perdidos {perdidos} | sumidos {} | pulados {} | descartados {} | de fora {} | pings {} | pongs {} | falhas de retorno {}",
+                "recebidos {:.1} qps | mostrados {:.1} qps | {mbps:.1} Mbps | ms/quadro: chegada {:.2}, decodificar {:.2}, até mostrar {:.2}, até a tela {exibir} | perdidos {perdidos} | sumidos {} | pulados {} | pedidos de chave {} | descartados {} | de fora {} | pings {} | pongs {} | falhas de retorno {}",
                 f64::from(self.recebidos) / segundos,
                 f64::from(self.mostrados) / segundos,
                 media(self.chegada, self.medidos),
@@ -519,6 +531,7 @@ impl Contadores {
                 media(self.ate_mostrar, self.medidos),
                 self.sumidos,
                 self.pulados,
+                self.pedidos,
                 self.descartados,
                 self.de_fora,
                 self.pings,

@@ -17,11 +17,14 @@
 //! dentro do óculos ([`bestafera_protocolo::controle`]), e responde aos pings do PC.
 //! Com isso o PC calcula a latência de ponta a ponta.
 //!
-//! Só [`chegada`], [`exibicao`], [`portao`] e [`tela`] existem fora do Android, para
+//! Quando um quadro some, pede um quadro-chave ao PC na hora ([`pedido`]).
+//!
+//! Só [`chegada`], [`exibicao`], [`pedido`], [`portao`] e [`tela`] existem fora do Android, para
 //! os testes rodarem no CI.
 
 pub mod chegada;
 pub mod exibicao;
+pub mod pedido;
 pub mod portao;
 pub mod tela;
 
