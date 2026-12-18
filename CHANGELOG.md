@@ -8,7 +8,7 @@
 - Workspace em Rust com a versão fixada e regras rígidas para o código: sem `unsafe`, e o programa não pode cair com dados vindos da rede.
 - Formato dos pacotes de vídeo entre o PC e o óculos: cada quadro é cortado em pacotes de até 1200 bytes e remontado no óculos, aceitando pacotes fora de ordem, repetidos ou perdidos, sem nunca esperar por quadro atrasado e com limite de memória.
 - Servidor no PC (fase 1): gera uma imagem de teste animada, codifica em H.264 ou HEVC na placa NVIDIA (NVENC, driver 531.61 ou mais novo) com ajustes de baixa latência e manda pela rede local. Endereço da internet é recusado.
-- Receptor de teste: faz o papel do óculos no próprio PC e grava o vídeo para abrir no VLC. `ferramentas\TESTAR VIDEO.bat` roda os dois juntos. Mostra quanto tempo cada etapa leva (gerar a imagem, copiar, GPU) e, com `detalhe`, usa uma imagem com ruído para a taxa de bits chegar ao valor pedido.
+- Receptor de teste: faz o papel do óculos no próprio PC, grava o vídeo, confere se cada quadro-chave veio com os parâmetros e, no Windows, salva um quadro em PNG usando o decodificador do próprio Windows (sem instalar programa; HEVC precisa da Extensão de Vídeo HEVC da Microsoft Store). `ferramentas\TESTAR VIDEO.bat` roda os dois juntos. Mostra quanto tempo cada etapa leva (gerar a imagem, copiar, GPU) e, com `detalhe`, usa uma imagem com ruído para a taxa de bits chegar ao valor pedido.
 
 **Projeto**
 - Organização no mesmo molde do BestaFera Mod Manager: regras de contribuição, segurança e conduta em `.github/`, política de marca em `docs/`, arquitetura em `docs/ARQUITETURA.md` e mapa do código em inglês em `docs/CODE-MAP.md`.

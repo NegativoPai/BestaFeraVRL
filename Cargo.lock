@@ -11,6 +11,7 @@ name = "bestafera-receptor-teste"
 version = "0.1.0"
 dependencies = [
  "bestafera-protocolo",
+ "windows",
 ]
 
 [[package]]

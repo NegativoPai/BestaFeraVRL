@@ -5,8 +5,18 @@
 //! (H.264 ou HEVC em Annex B) num arquivo que abre no VLC ou no ffplay.
 //! Mostra a cada segundo quadros recebidos, perdidos e a taxa.
 //!
+//! No fim, confere a estrutura do vídeo (parâmetros e quadros-chave) e, no Windows,
+//! decodifica o último quadro-chave com o decodificador do próprio Windows e salva
+//! como PNG ao lado do vídeo, para abrir no visualizador de fotos.
+//!
 //! Segurança: só aceita pacotes da rede local (e, se pedido, de um IP só), nunca
 //! sobrescreve um arquivo que já existe e tem teto de memória e de tamanho do arquivo.
+
+mod annexb;
+#[cfg(windows)]
+mod decodificar;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod png;
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -141,6 +151,7 @@ fn receber(opcoes: &Opcoes) -> Result<(), String> {
     let mut ignorados: u64 = 0;
     let mut ultimo_relatorio = Instant::now();
     let mut bytes_no_segundo: usize = 0;
+    let mut conferencia = Conferencia::default();
 
     while Instant::now() < fim {
         let (tamanho, de) = match socket.recv_from(&mut buffer) {
@@ -177,6 +188,7 @@ fn receber(opcoes: &Opcoes) -> Result<(), String> {
                 .write_all(&quadro.dados)
                 .map_err(|e| format!("erro ao gravar: {e}"))?;
             gravado = novo_total;
+            conferencia.anotar(&quadro.dados, quadro.quadro_chave);
         }
 
         if ultimo_relatorio.elapsed() >= Duration::from_secs(1) {
@@ -197,6 +209,8 @@ fn receber(opcoes: &Opcoes) -> Result<(), String> {
         }
     }
     arquivo.flush().map_err(|e| e.to_string())?;
+    conferencia.mostrar();
+    conferencia.salvar_png(&opcoes.saida);
     let e = remontador.estatisticas();
     println!(
         "[receptor] Fim: {} quadros recebidos, {} perdidos, {} fatias duplicadas, {} atrasadas, {} datagramas recusados, {} de fora. {} bytes gravados em {}",
@@ -210,6 +224,112 @@ fn receber(opcoes: &Opcoes) -> Result<(), String> {
         opcoes.saida.display()
     );
     Ok(())
+}
+
+/// Conferência do vídeo recebido: codec, parâmetros e o último quadro-chave.
+#[derive(Default)]
+struct Conferencia {
+    codec: Option<annexb::Codec>,
+    quadros_chave: u32,
+    chaves_sem_parametros: u32,
+    ultimo_quadro_chave: Vec<u8>,
+}
+
+impl Conferencia {
+    fn anotar(&mut self, dados: &[u8], quadro_chave: bool) {
+        if !quadro_chave {
+            return;
+        }
+        if self.codec.is_none() {
+            self.codec = annexb::detectar_codec(dados);
+        }
+        let Some(codec) = self.codec else {
+            return;
+        };
+        self.quadros_chave = self.quadros_chave.saturating_add(1);
+        let c = annexb::conferir(codec, dados);
+        if c.tem_parametros && c.tem_idr {
+            self.ultimo_quadro_chave.clear();
+            self.ultimo_quadro_chave.extend_from_slice(dados);
+        } else {
+            self.chaves_sem_parametros = self.chaves_sem_parametros.saturating_add(1);
+        }
+    }
+
+    fn mostrar(&self) {
+        match self.codec {
+            None => println!("[receptor] Conferência: nenhum quadro-chave reconhecível chegou."),
+            Some(codec) => println!(
+                "[receptor] Conferência: {codec}, {} quadros-chave, {} sem parâmetros ou sem IDR{}",
+                self.quadros_chave,
+                self.chaves_sem_parametros,
+                if self.chaves_sem_parametros == 0 {
+                    " (ok)"
+                } else {
+                    " (PROBLEMA)"
+                }
+            ),
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[allow(clippy::unused_self)]
+    fn salvar_png(&self, _video: &std::path::Path) {
+        println!("[receptor] O PNG do quadro só é gerado no Windows.");
+    }
+
+    #[cfg(windows)]
+    fn salvar_png(&self, video: &std::path::Path) {
+        let Some(codec) = self.codec else {
+            return;
+        };
+        if self.ultimo_quadro_chave.is_empty() {
+            return;
+        }
+        let caminho = video.with_extension(format!(
+            "{}.png",
+            video
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("video")
+        ));
+        match gerar_png(codec, &self.ultimo_quadro_chave).and_then(|bytes| {
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&caminho)
+                .and_then(|mut f| f.write_all(&bytes))
+                .map_err(|e| format!("não gravei {}: {e}", caminho.display()))
+        }) {
+            Ok(()) => println!(
+                "[receptor] Imagem do último quadro-chave: {}",
+                caminho.display()
+            ),
+            Err(erro) => println!("[receptor] Não gerei o PNG: {erro}"),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn gerar_png(codec: annexb::Codec, quadro: &[u8]) -> Result<Vec<u8>, String> {
+    let imagem = decodificar::decodificar_quadro_chave(codec, quadro)?;
+    let inicio_uv = imagem
+        .passo
+        .checked_mul(imagem.linhas_buffer)
+        .ok_or("tamanho inválido")?;
+    let (y, uv) = imagem
+        .dados
+        .split_at_checked(inicio_uv)
+        .ok_or("imagem decodificada menor que o esperado")?;
+    let (w, h, rgb) = png::nv12_para_rgb_metade(&png::Nv12 {
+        largura: imagem.largura,
+        altura: imagem.altura,
+        y,
+        uv,
+        passo: imagem.passo,
+    })
+    .ok_or("não converti a imagem para RGB")?;
+    png::png_rgb(w, h, &rgb).ok_or_else(|| "não montei o PNG".to_string())
 }
 
 #[cfg(test)]

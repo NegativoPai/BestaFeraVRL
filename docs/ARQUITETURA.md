@@ -43,7 +43,7 @@ Dois canais: **controle** (confiável: pareamento, configuração, estatísticas
 | `crates/protocolo` | Formato dos datagramas: cabeçalho de 22 bytes, `fatiar` (PC) e `Remontador` (óculos); regra de rede local (`endereco_local`) | Sem dependências, sem `unsafe`, nunca entra em pânico, teto de memória |
 | `crates/nvenc-sys` | Tipos e constantes do NVENC, gerados pelo bindgen do `nvEncodeAPI.h` 12.1 (MIT) | Só código gerado + versões e GUIDs copiados do cabeçalho; nenhuma lógica |
 | `crates/servidor` | Servidor no PC. Fase 1: imagem de teste NV12 → NVENC (D3D11, placa NVIDIA) → UDP | `unsafe` só em `encoder/nvenc.rs`, cada bloco com `SAFETY`; DLL do NVENC só de `System32`; destino só na rede local |
-| `crates/receptor-teste` | Faz o papel do óculos no PC: remonta e grava o vídeo para abrir no VLC | Só aceita pacotes da rede local; nunca sobrescreve arquivo |
+| `crates/receptor-teste` | Faz o papel do óculos no PC: remonta e grava o vídeo, confere a estrutura (NAL) e salva um quadro em PNG pelo decodificador do Windows (Media Foundation) | Só aceita pacotes da rede local; nunca sobrescreve arquivo; `unsafe` só em `decodificar.rs` |
 
 Lints do workspace (`Cargo.toml`): `unsafe` proibido e `unwrap`, `expect`, `panic`, indexação direta, aritmética com estouro e cast que trunca viram erro. Uma crate que precise de `unsafe` (NVENC, SteamVR, Android) libera só no módulo que precisa, com o motivo escrito.
 
