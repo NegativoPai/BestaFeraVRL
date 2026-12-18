@@ -100,15 +100,48 @@ impl GeradorPadrao {
         })
     }
 
-    /// Gera o quadro número `n` (as barras andam 4 pixels por quadro).
+    /// Quadro vazio (preto) do tamanho certo, para reaproveitar com [`Self::preencher`].
     #[must_use]
-    // Os índices e contas abaixo ficam dentro dos limites conferidos em `new`
-    // (lados pares entre 64 e 8192), então não estouram nem saem do vetor.
-    #[allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
+    pub fn quadro_vazio(&self) -> QuadroNv12 {
+        let tamanho = self
+            .largura
+            .saturating_mul(self.altura)
+            .saturating_mul(3)
+            .saturating_div(2);
+        QuadroNv12 {
+            largura: self.largura,
+            altura: self.altura,
+            dados: vec![0u8; tamanho],
+        }
+    }
+
+    /// Gera o quadro número `n` num vetor novo.
+    #[cfg(test)]
+    #[must_use]
     pub fn quadro(&self, n: u64) -> QuadroNv12 {
+        let mut quadro = self.quadro_vazio();
+        self.preencher(n, &mut quadro, false);
+        quadro
+    }
+
+    /// Desenha o quadro número `n` em `destino`, sem alocar memória
+    /// (as barras andam 4 pixels por quadro).
+    ///
+    /// Com `detalhe`, o quarto de baixo vira ruído que muda a cada quadro: imagem
+    /// que não comprime, para a taxa de bits chegar ao valor pedido e testar a rede
+    /// com carga de verdade (a imagem lisa comprime quase a zero).
+    ///
+    /// `destino` precisa ter vindo de [`Self::quadro_vazio`] deste gerador; se não
+    /// tiver o tamanho certo, nada é desenhado.
+    // Os índices e contas abaixo ficam dentro dos limites conferidos em `new`
+    // (lados pares entre 64 e 8192) e do tamanho conferido logo no início.
+    #[allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
+    pub fn preencher(&self, n: u64, destino: &mut QuadroNv12, detalhe: bool) {
         let (w, h) = (self.largura, self.altura);
-        let mut dados = vec![0u8; w * h * 3 / 2];
-        let (plano_y, plano_uv) = dados.split_at_mut(w * h);
+        if destino.largura != w || destino.altura != h || destino.dados.len() != w * h * 3 / 2 {
+            return;
+        }
+        let (plano_y, plano_uv) = destino.dados.split_at_mut(w * h);
 
         // Deslocamento par, para o Y e o UV andarem juntos.
         let passo = usize::try_from(n.wrapping_mul(4) % (w as u64)).unwrap_or(0) & !1;
@@ -132,10 +165,20 @@ impl GeradorPadrao {
             linha[esquerda..esquerda + lado].fill(128);
         }
 
-        QuadroNv12 {
-            largura: w,
-            altura: h,
-            dados,
+        if detalhe {
+            // xorshift64: rápido e sem dependência; não precisa ser criptográfico.
+            let mut estado = n.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            for linha in plano_y.chunks_exact_mut(w).skip(h - h / 4) {
+                for bloco in linha.chunks_mut(8) {
+                    estado ^= estado << 13;
+                    estado ^= estado >> 7;
+                    estado ^= estado << 17;
+                    for (byte, aleatorio) in bloco.iter_mut().zip(estado.to_le_bytes()) {
+                        // Faixa limitada (16 a 235), como o resto da imagem.
+                        *byte = 16 + aleatorio % 220;
+                    }
+                }
+            }
         }
     }
 }
@@ -181,6 +224,20 @@ mod testes {
         for n in (0..2000).chain(u64::MAX - 10..=u64::MAX) {
             let _ = g.quadro(n);
         }
+        // Reaproveitar o buffer dá o mesmo resultado que um quadro novo.
+        let mut reaproveitado = g.quadro_vazio();
+        g.preencher(7, &mut reaproveitado, false);
+        assert_eq!(reaproveitado.dados, g.quadro(7).dados);
+        // Detalhe: ruído só no quarto de baixo do Y, dentro da faixa limitada.
+        g.preencher(7, &mut reaproveitado, true);
+        let y = reaproveitado.plano_y();
+        assert_eq!(&y[..64 * 48], &g.quadro(7).plano_y()[..64 * 48]);
+        assert!(y[64 * 48..].iter().all(|b| (16..=235).contains(b)));
+        assert_ne!(&y[64 * 48..], &g.quadro(7).plano_y()[64 * 48..]);
+        // Buffer de outro tamanho: não desenha nem entra em pânico.
+        let mut errado = GeradorPadrao::new(128, 64).unwrap().quadro_vazio();
+        g.preencher(1, &mut errado, true);
+        assert!(errado.dados.iter().all(|b| *b == 0));
         // Primeira barra é branca, última é preta.
         assert_eq!(primeiro.plano_y()[0], 180);
         assert_eq!(primeiro.plano_y()[63], 16);

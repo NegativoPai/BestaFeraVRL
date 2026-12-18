@@ -125,7 +125,7 @@ fn receber(opcoes: &Opcoes) -> Result<(), String> {
         .set_read_timeout(Some(Duration::from_millis(500)))
         .map_err(|e| e.to_string())?;
     println!(
-        "Esperando vídeo na porta {} por {} s, gravando em {}",
+        "[receptor] Esperando vídeo na porta {} por {} s, gravando em {}",
         opcoes.porta,
         opcoes.segundos,
         opcoes.saida.display()
@@ -170,7 +170,7 @@ fn receber(opcoes: &Opcoes) -> Result<(), String> {
             let novo_total =
                 gravado.saturating_add(u64::try_from(quadro.dados.len()).unwrap_or(u64::MAX));
             if novo_total > TAMANHO_MAX_ARQUIVO {
-                println!("Arquivo chegou a 4 GiB; parando.");
+                println!("[receptor] Arquivo chegou a 4 GiB; parando.");
                 break;
             }
             arquivo
@@ -183,7 +183,7 @@ fn receber(opcoes: &Opcoes) -> Result<(), String> {
             let e = remontador.estatisticas();
             let segundos = ultimo_relatorio.elapsed().as_secs_f64();
             println!(
-                "quadros {} | perdidos {} | duplicados {} | atrasados {} | recusados {} | de fora {} | {:.1} Mbps",
+                "[receptor] quadros {} | perdidos {} | duplicados {} | atrasados {} | recusados {} | de fora {} | {:.1} Mbps",
                 e.quadros_entregues,
                 e.quadros_perdidos,
                 e.fatias_duplicadas,
@@ -197,8 +197,15 @@ fn receber(opcoes: &Opcoes) -> Result<(), String> {
         }
     }
     arquivo.flush().map_err(|e| e.to_string())?;
+    let e = remontador.estatisticas();
     println!(
-        "Fim. {} bytes gravados em {}",
+        "[receptor] Fim: {} quadros recebidos, {} perdidos, {} fatias duplicadas, {} atrasadas, {} datagramas recusados, {} de fora. {} bytes gravados em {}",
+        e.quadros_entregues,
+        e.quadros_perdidos,
+        e.fatias_duplicadas,
+        e.fatias_atrasadas,
+        e.datagramas_recusados,
+        ignorados,
         gravado,
         opcoes.saida.display()
     );
