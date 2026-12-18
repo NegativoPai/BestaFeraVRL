@@ -54,6 +54,8 @@ pub const NV_ENC_PIC_PARAMS_VER: u32 = versao_struct(6) | (1 << 31);
 pub const NV_ENC_LOCK_BITSTREAM_VER: u32 = versao_struct(1) | (1 << 31);
 pub const NV_ENC_CAPS_PARAM_VER: u32 = versao_struct(1);
 pub const NV_ENC_EVENT_PARAMS_VER: u32 = versao_struct(1);
+pub const NV_ENC_MAP_INPUT_RESOURCE_VER: u32 = versao_struct(4); // nvEncodeAPI.h, linha 2542
+pub const NV_ENC_REGISTER_RESOURCE_VER: u32 = versao_struct(4); // nvEncodeAPI.h, linha 2656
 
 const fn guid(d1: u32, d2: u16, d3: u16, d4: [u8; 8]) -> GUID {
     GUID {

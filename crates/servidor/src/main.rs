@@ -2,12 +2,16 @@
 //!
 //! Fase 1 (prova de conceito): gera uma imagem de teste animada, codifica no NVENC,
 //! fatia com o protocolo e manda por UDP para o óculos (ou para o `bestafera-receptor-teste`).
+//! A imagem padrão é uma sala 3D desenhada na placa (módulo [`cena`]) e entregue ao
+//! NVENC sem passar pela CPU; `--cena padrao` volta às barras feitas na CPU.
 //! Mostra a cada segundo quantos quadros saíram, a taxa real e o tempo de codificação.
 //! Com o app do óculos, mostra também a latência de ponta a ponta separada por etapa
 //! (módulo [`latencia`]): o óculos devolve os tempos de cada quadro e responde a pings.
 //! Ainda sem criptografia (fase 2): usar só na rede de casa.
 
 mod argumentos;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod cena;
 // Fora do Windows o encoder não existe; os módulos continuam compilando e testados.
 #[cfg_attr(not(windows), allow(dead_code))]
 mod chave;
@@ -54,18 +58,41 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
     use std::net::UdpSocket;
     use std::time::{Duration, Instant};
 
-    use encoder::{Configuracao, EncoderNvenc, VAGAS};
+    use argumentos::Imagem;
+    use encoder::{Configuracao, EncoderNvenc, Entrada, VAGAS};
     use padrao::GeradorPadrao;
 
-    let gerador = GeradorPadrao::new(opcoes.largura, opcoes.altura).map_err(|e| e.to_string())?;
     let mut encoder = EncoderNvenc::new(Configuracao {
         codec: opcoes.codec,
         largura: opcoes.largura,
         altura: opcoes.altura,
         fps: opcoes.fps,
         bits_por_segundo: opcoes.bits_por_segundo,
+        entrada: match opcoes.imagem {
+            Imagem::Sala => Entrada::TexturaGpu,
+            Imagem::Padrao => Entrada::Nv12Cpu,
+        },
     })
     .map_err(|e| e.to_string())?;
+    let mut fonte = match opcoes.imagem {
+        Imagem::Sala => {
+            // A sala é desenhada na mesma placa do encoder: a textura nunca sai da GPU.
+            let largura_olho = opcoes.largura / 2;
+            Fonte::Sala {
+                cena: cena::d3d::Cena::new(encoder.dispositivo()).map_err(|e| e.to_string())?,
+                visoes: cena::visoes_fixas(largura_olho, opcoes.altura),
+                largura_olho,
+            }
+        }
+        Imagem::Padrao => {
+            let gerador =
+                GeradorPadrao::new(opcoes.largura, opcoes.altura).map_err(|e| e.to_string())?;
+            // Um buffer só, reaproveitado: nada de alocar 6 MB por quadro. Pode ser
+            // reescrito logo depois do `enviar`, que já copiou a imagem para a GPU.
+            let quadro = gerador.quadro_vazio();
+            Fonte::Padrao { gerador, quadro }
+        }
+    };
 
     // Porta de saída qualquer; `connect` faz o sistema descartar pacotes que cheguem
     // de outro endereço e evita mandar para lugar errado por engano.
@@ -111,6 +138,10 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
     println!(
         "Latência: medindo (10 pings por segundo; o resultado aparece quando o óculos responder)"
     );
+    match opcoes.imagem {
+        Imagem::Sala => println!("Imagem: sala 3D desenhada na placa (direto para o NVENC)"),
+        Imagem::Padrao => println!("Imagem: barras de teste feitas na CPU"),
+    }
     if encoder.assincrono() {
         println!("Encoder: assíncrono, até {VAGAS} quadros na GPU ao mesmo tempo");
     } else {
@@ -127,9 +158,6 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
         .and_then(|s| inicio.checked_add(Duration::from_secs(u64::from(s))));
     let mut proximo_quadro = inicio;
     let mut relatorio = Relatorio::new(inicio);
-    // Um buffer só, reaproveitado: nada de alocar 6 MB por quadro. Pode ser reescrito
-    // logo depois do `enviar`, que já copiou a imagem para a GPU.
-    let mut quadro = gerador.quadro_vazio();
     // Quando cada quadro na GPU começou a ser gerado e quanto levou (para o relatório).
     let mut na_gpu: VecDeque<(u64, Instant, Duration)> = VecDeque::with_capacity(VAGAS);
     let mut saida = Saida {
@@ -169,8 +197,11 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
         }
 
         let antes = Instant::now();
-        gerador.preencher(numero, &mut quadro, opcoes.detalhe);
-        let tempo_gerar = antes.elapsed();
+        // Sala: "gerar" é o tempo de pedir o desenho à placa (a GPU desenha depois,
+        // e esse tempo entra no "GPU" do relatório). Padrão: montar a imagem na CPU.
+        if let Fonte::Padrao { gerador, quadro } = &mut fonte {
+            gerador.preencher(numero, quadro, opcoes.detalhe);
+        }
         let carimbo_us = u64::try_from(inicio.elapsed().as_micros()).unwrap_or(u64::MAX);
         if pedido_chave.swap(false, std::sync::atomic::Ordering::Relaxed) {
             limite_chave.pedido();
@@ -180,9 +211,31 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
             saida.relatorio.chaves_pedidas = saida.relatorio.chaves_pedidas.saturating_add(1);
         }
         let forcar_chave = numero == 0 || pedido_atendido;
-        encoder
-            .enviar(&quadro, numero, carimbo_us, forcar_chave)
-            .map_err(|e| e.to_string())?;
+        let tempo_gerar = match &fonte {
+            Fonte::Padrao { quadro, .. } => {
+                let tempo_gerar = antes.elapsed();
+                encoder
+                    .enviar(quadro, numero, carimbo_us, forcar_chave)
+                    .map_err(|e| e.to_string())?;
+                tempo_gerar
+            }
+            Fonte::Sala {
+                cena,
+                visoes,
+                largura_olho,
+            } => {
+                let segundos = inicio.elapsed().as_secs_f32();
+                let constantes = cena::constantes(visoes, segundos, *largura_olho, opcoes.altura);
+                let alvo = encoder.alvo_livre().map_err(|e| e.to_string())?.clone();
+                cena.desenhar(&alvo, opcoes.largura, opcoes.altura, &constantes)
+                    .map_err(|e| e.to_string())?;
+                let tempo_gerar = antes.elapsed();
+                encoder
+                    .enviar_textura(numero, carimbo_us, forcar_chave)
+                    .map_err(|e| e.to_string())?;
+                tempo_gerar
+            }
+        };
         saida.na_gpu.push_back((numero, antes, tempo_gerar));
     }
     // Fim: manda o que ainda estava na GPU.
@@ -190,6 +243,22 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
         saida.entregar(&codificado)?;
     }
     Ok(())
+}
+
+/// De onde vem cada quadro.
+#[cfg(windows)]
+enum Fonte {
+    /// Sala 3D desenhada na textura da vaga do encoder.
+    Sala {
+        cena: cena::d3d::Cena,
+        visoes: [cena::Visao; 2],
+        largura_olho: u32,
+    },
+    /// Barras de teste em NV12 na CPU, copiadas para o encoder.
+    Padrao {
+        gerador: padrao::GeradorPadrao,
+        quadro: padrao::QuadroNv12,
+    },
 }
 
 /// Fatia e manda os quadros que saem do encoder, e soma no relatório.

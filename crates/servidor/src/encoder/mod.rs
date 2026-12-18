@@ -27,6 +27,16 @@ impl core::fmt::Display for Codec {
     }
 }
 
+/// De onde vem a imagem de cada quadro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entrada {
+    /// Imagem NV12 gerada na CPU e copiada para o encoder (imagem de teste antiga).
+    Nv12Cpu,
+    /// Textura RGBA desenhada na própria placa (sala 3D; na fase 3, o jogo). O
+    /// NVENC lê direto da GPU, sem cópia pela CPU.
+    TexturaGpu,
+}
+
 /// Configuração do encoder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Configuracao {
@@ -40,6 +50,8 @@ pub struct Configuracao {
     pub fps: u32,
     /// Taxa de bits constante, em bits por segundo.
     pub bits_por_segundo: u32,
+    /// De onde vem a imagem.
+    pub entrada: Entrada,
 }
 
 /// Um quadro já codificado (H.264 ou HEVC em Annex B).
