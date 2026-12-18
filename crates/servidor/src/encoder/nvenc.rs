@@ -4,6 +4,14 @@
 //! quadro NV12 na memória -> buffer de entrada do NVENC -> codifica -> bytes Annex B.
 //! Na fase 3 a entrada passa a ser a textura do SteamVR, sem passar pela CPU.
 //!
+//! Modo assíncrono: o encoder tem [`VAGAS`] pares de buffers (entrada + saída) e um
+//! evento do Windows por par. [`EncoderNvenc::enviar`] entrega o quadro à GPU e volta
+//! na hora; [`EncoderNvenc::receber_ate`] espera o evento do quadro mais antigo, no
+//! máximo até a hora do próximo quadro. Assim a CPU prepara o quadro seguinte enquanto
+//! a GPU ainda codifica o anterior, e um quadro que demora mais que o período não
+//! derruba o fps. Se o driver não tiver modo assíncrono, o mesmo código roda no modo
+//! síncrono (a leitura da saída bloqueia).
+//!
 //! Ajustes para baixa latência: preset P1 com tuning "ultra low latency", taxa de
 //! bits constante com buffer de um quadro (VBV), sem B-frames, SPS/PPS repetidos em
 //! todo quadro-chave (o óculos pode entrar no meio) e quadro-chave a cada segundo
@@ -13,8 +21,10 @@
 //! - a `nvEncodeAPI64.dll` (instalada pelo driver) é carregada só de `System32`,
 //!   nunca da pasta atual, contra DLL plantada;
 //! - versão mínima da API conferida antes de qualquer chamada;
-//! - todo recurso (sessão, buffers, DLL) é liberado no `Drop`, inclusive se a criação
-//!   falhar no meio.
+//! - todo recurso (sessão, buffers, eventos, DLL) é liberado no `Drop`, inclusive se
+//!   a criação falhar no meio; antes de liberar, espera a GPU terminar os quadros em
+//!   andamento (no máximo [`ESPERA_MAXIMA`] por quadro), para o driver não escrever
+//!   em buffer já destruído.
 
 // Este módulo conversa com uma API em C: o `unsafe` é inevitável e fica só aqui.
 // Cada bloco diz por que a chamada é segura.
@@ -22,9 +32,13 @@
 
 use core::ffi::{CStr, c_void};
 use core::ptr;
+use core::time::Duration;
+use std::time::Instant;
 
 use nvenc_sys as nv;
-use windows::Win32::Foundation::{FreeLibrary, HMODULE};
+use windows::Win32::Foundation::{
+    CloseHandle, FreeLibrary, HANDLE, HMODULE, WAIT_EVENT, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_CREATE_DEVICE_FLAG, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
@@ -33,7 +47,12 @@ use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFact
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
-use windows::core::{Interface, s, w};
+use windows::Win32::System::Threading::{
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CancelWaitableTimer, CreateEventW,
+    CreateWaitableTimerExW, SetWaitableTimer, TIMER_ALL_ACCESS, WaitForMultipleObjects,
+    WaitForSingleObject,
+};
+use windows::core::{Interface, PCWSTR, s, w};
 
 use super::{Codec, Configuracao, QuadroCodificado};
 use crate::padrao::QuadroNv12;
@@ -43,6 +62,15 @@ const FABRICANTE_NVIDIA: u32 = 0x10DE;
 
 /// Versão mínima da API do NVENC: 12.1 (driver 531.61 ou mais novo).
 const VERSAO_MINIMA: u32 = (12 << 4) | 1;
+
+/// Quantos quadros podem estar na GPU ao mesmo tempo. Três é o que o SDK sugere para
+/// baixa latência: um codificando, um esperando e um sendo preenchido pela CPU. Mais
+/// vagas não deixam nada mais rápido, só aumentam o atraso quando a GPU atrasa.
+pub const VAGAS: usize = 3;
+
+/// Tempo máximo esperando a GPU terminar um quadro. Um quadro leva milissegundos;
+/// passar disto quer dizer driver travado ou placa removida.
+pub const ESPERA_MAXIMA: Duration = Duration::from_secs(2);
 
 /// Erros do encoder, com o que o usuário pode fazer.
 #[derive(Debug)]
@@ -71,6 +99,12 @@ pub enum ErroNvenc {
     },
     /// O quadro não tem o tamanho configurado, ou o driver devolveu um buffer estranho.
     Tamanho,
+    /// Todas as vagas estão com quadros na GPU: chame `receber` antes de `enviar`.
+    FilaCheia,
+    /// A GPU não terminou um quadro em [`ESPERA_MAXIMA`].
+    GpuNaoRespondeu,
+    /// Falha do Windows ao criar ou esperar um evento.
+    Windows(windows::core::Error),
 }
 
 impl core::fmt::Display for ErroNvenc {
@@ -95,6 +129,13 @@ impl core::fmt::Display for ErroNvenc {
                 detalhe,
             } => write!(f, "NVENC falhou em {etapa} (código {codigo}): {detalhe}"),
             Self::Tamanho => write!(f, "tamanho de quadro ou de buffer inesperado"),
+            Self::FilaCheia => write!(f, "todas as vagas do encoder estão ocupadas"),
+            Self::GpuNaoRespondeu => write!(
+                f,
+                "a GPU não terminou o quadro em {} s (driver travado?)",
+                ESPERA_MAXIMA.as_secs()
+            ),
+            Self::Windows(e) => write!(f, "o Windows recusou um evento de espera: {e}"),
         }
     }
 }
@@ -114,18 +155,135 @@ impl Drop for Biblioteca {
     }
 }
 
+/// Um evento do Windows (reinício automático), fechado no `Drop`.
+struct Evento(HANDLE);
+
+impl Evento {
+    fn new() -> Result<Self, ErroNvenc> {
+        // SAFETY: sem atributos nem nome (evento só deste processo); reinício
+        // automático, começa desligado. O handle é checado pelo `?`.
+        let handle = unsafe { CreateEventW(None, false, false, PCWSTR::null()) }
+            .map_err(ErroNvenc::Windows)?;
+        Ok(Self(handle))
+    }
+}
+
+impl Drop for Evento {
+    fn drop(&mut self) {
+        // SAFETY: handle criado por CreateEventW e fechado uma única vez, aqui. Quando
+        // este Drop roda, o evento já saiu do NVENC (ver EncoderNvenc::drop).
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+/// Temporizador para acordar na hora do próximo quadro com precisão de microssegundos
+/// (o tempo limite comum do Windows anda em passos de ~15,6 ms, grande demais a 72 qps).
+struct Temporizador(HANDLE);
+
+impl Temporizador {
+    fn new() -> Result<Self, ErroNvenc> {
+        let criar = |flags| {
+            // SAFETY: sem atributos nem nome (só deste processo); flags e acesso fixos.
+            unsafe { CreateWaitableTimerExW(None, PCWSTR::null(), flags, TIMER_ALL_ACCESS.0) }
+        };
+        // Alta resolução existe desde o Windows 10 1803; antes disso, o comum.
+        let handle = criar(CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)
+            .or_else(|_| criar(0))
+            .map_err(ErroNvenc::Windows)?;
+        Ok(Self(handle))
+    }
+
+    /// Liga o temporizador para tocar daqui a `falta`.
+    fn armar(&self, falta: Duration) -> Result<(), ErroNvenc> {
+        // Relativo = negativo, em unidades de 100 ns; pelo menos uma unidade.
+        let unidades = i64::try_from(falta.as_nanos().div_ceil(100)).unwrap_or(i64::MAX);
+        let prazo = unidades.max(1).saturating_neg();
+        // SAFETY: handle vivo; `prazo` vive durante a chamada; sem rotina de APC.
+        unsafe { SetWaitableTimer(self.0, &raw const prazo, 0, None, None, false) }
+            .map_err(ErroNvenc::Windows)
+    }
+
+    fn desarmar(&self) {
+        // SAFETY: handle vivo. Falhar aqui só deixa um toque sobrando, que `esperar`
+        // ignora conferindo o relógio.
+        unsafe {
+            let _ = CancelWaitableTimer(self.0);
+        }
+    }
+}
+
+impl Drop for Temporizador {
+    fn drop(&mut self) {
+        // SAFETY: handle criado por CreateWaitableTimerExW e fechado uma única vez.
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+/// Um par de buffers (entrada + saída) e o que se sabe do quadro que está nele.
+struct Vaga {
+    entrada: nv::NV_ENC_INPUT_PTR,
+    saida: nv::NV_ENC_OUTPUT_PTR,
+    /// Evento que o driver liga ao terminar o quadro (só no modo assíncrono).
+    evento: Option<Evento>,
+    /// `true` depois de `nvEncRegisterAsyncEvent` dar certo.
+    evento_registrado: bool,
+    numero: u64,
+    tempo_copia: Duration,
+    enviado_em: Instant,
+}
+
 /// Encoder NVENC pronto para receber quadros NV12.
+///
+/// Uso: [`enviar`](Self::enviar) um quadro por período e, entre um e outro,
+/// [`receber_ate`](Self::receber_ate) a hora do próximo. Os quadros saem na ordem em
+/// que entraram. No fim, [`receber`](Self::receber) até devolver `None`.
 pub struct EncoderNvenc {
     api: nv::NV_ENCODE_API_FUNCTION_LIST,
     sessao: *mut c_void,
-    entrada: nv::NV_ENC_INPUT_PTR,
-    saida: nv::NV_ENC_OUTPUT_PTR,
     configuracao: Configuracao,
     indice: u32,
-    // Ordem de liberação: o Drop do EncoderNvenc fecha a sessão; depois os campos
-    // abaixo caem nesta ordem (a placa e então a DLL).
+    assincrono: bool,
+    vagas: Vec<Vaga>,
+    /// Vaga que recebe o próximo quadro enviado.
+    proxima: usize,
+    /// Vaga do quadro mais antigo ainda na GPU.
+    mais_antiga: usize,
+    /// Quantos quadros estão na GPU agora.
+    em_andamento: usize,
+    temporizador: Option<Temporizador>,
+    // Ordem de liberação: o Drop do EncoderNvenc espera a GPU e fecha a sessão; depois
+    // os campos caem na ordem em que estão escritos (eventos, temporizador, placa, DLL).
     _dispositivo: ID3D11Device,
     _biblioteca: Biblioteca,
+}
+
+/// Próxima vaga no anel.
+fn avancar(vaga: usize) -> usize {
+    let seguinte = vaga.saturating_add(1);
+    if seguinte >= VAGAS { 0 } else { seguinte }
+}
+
+/// Milissegundos para o tempo limite do Windows, arredondados para cima.
+fn em_ms(duracao: Duration) -> u32 {
+    u32::try_from(duracao.as_micros().div_ceil(1000)).unwrap_or(u32::MAX)
+}
+
+/// GUIDs do codec e do perfil.
+fn guids(codec: Codec) -> (nv::GUID, nv::GUID) {
+    match codec {
+        Codec::H264 => (
+            nv::NV_ENC_CODEC_H264_GUID,
+            nv::NV_ENC_H264_PROFILE_HIGH_GUID,
+        ),
+        Codec::Hevc => (
+            nv::NV_ENC_CODEC_HEVC_GUID,
+            nv::NV_ENC_HEVC_PROFILE_MAIN_GUID,
+        ),
+    }
 }
 
 /// Chama uma função da lista do NVENC e transforma o status em `Result`.
@@ -264,18 +422,36 @@ impl EncoderNvenc {
         let mut encoder = Self {
             api,
             sessao: ptr::null_mut(),
-            entrada: ptr::null_mut(),
-            saida: ptr::null_mut(),
             configuracao,
             indice: 0,
+            assincrono: false,
+            vagas: Vec::with_capacity(VAGAS),
+            proxima: 0,
+            mais_antiga: 0,
+            em_andamento: 0,
+            temporizador: None,
             _dispositivo: dispositivo,
             _biblioteca: biblioteca,
         };
         // A partir daqui, qualquer `?` cai no Drop, que libera o que já foi criado.
         encoder.abrir_sessao()?;
+        encoder.assincrono = encoder.suporta_assincrono()?;
+        if encoder.assincrono {
+            encoder.temporizador = Some(Temporizador::new()?);
+        }
         encoder.inicializar()?;
-        encoder.criar_buffers()?;
+        encoder.criar_vagas()?;
         Ok(encoder)
+    }
+
+    /// `true` se o encoder roda no modo assíncrono (eventos do Windows).
+    pub fn assincrono(&self) -> bool {
+        self.assincrono
+    }
+
+    /// Quantos quadros estão na GPU agora (de 0 a [`VAGAS`]).
+    pub fn em_andamento(&self) -> usize {
+        self.em_andamento
     }
 
     fn abrir_sessao(&mut self) -> Result<(), ErroNvenc> {
@@ -294,18 +470,24 @@ impl EncoderNvenc {
         Ok(())
     }
 
+    /// Pergunta ao driver se esta placa codifica no modo assíncrono.
+    fn suporta_assincrono(&self) -> Result<bool, ErroNvenc> {
+        let (codec_guid, _) = guids(self.configuracao.codec);
+        let mut pedido: nv::NV_ENC_CAPS_PARAM = zerada();
+        pedido.version = nv::NV_ENC_CAPS_PARAM_VER;
+        pedido.capsToQuery = nv::_NV_ENC_CAPS_NV_ENC_CAPS_ASYNC_ENCODE_SUPPORT;
+        let mut valor: core::ffi::c_int = 0;
+        nvenc!(
+            self.api,
+            self.sessao,
+            nvEncGetEncodeCaps(self.sessao, codec_guid, &raw mut pedido, &raw mut valor)
+        )?;
+        Ok(valor != 0)
+    }
+
     fn inicializar(&mut self) -> Result<(), ErroNvenc> {
         let c = self.configuracao;
-        let (codec_guid, perfil_guid) = match c.codec {
-            Codec::H264 => (
-                nv::NV_ENC_CODEC_H264_GUID,
-                nv::NV_ENC_H264_PROFILE_HIGH_GUID,
-            ),
-            Codec::Hevc => (
-                nv::NV_ENC_CODEC_HEVC_GUID,
-                nv::NV_ENC_HEVC_PROFILE_MAIN_GUID,
-            ),
-        };
+        let (codec_guid, perfil_guid) = guids(c.codec);
         let preset_guid = nv::NV_ENC_PRESET_P1_GUID;
         let ajuste = nv::NV_ENC_TUNING_INFO_NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
 
@@ -370,6 +552,7 @@ impl EncoderNvenc {
         inicio.frameRateNum = c.fps;
         inicio.frameRateDen = 1;
         inicio.enablePTD = 1;
+        inicio.enableEncodeAsync = u32::from(self.assincrono);
         inicio.encodeConfig = &raw mut config;
         nvenc!(
             self.api,
@@ -378,62 +561,106 @@ impl EncoderNvenc {
         )
     }
 
-    fn criar_buffers(&mut self) -> Result<(), ErroNvenc> {
-        let mut entrada: nv::NV_ENC_CREATE_INPUT_BUFFER = zerada();
-        entrada.version = nv::NV_ENC_CREATE_INPUT_BUFFER_VER;
-        entrada.width = self.configuracao.largura;
-        entrada.height = self.configuracao.altura;
-        entrada.bufferFmt = nv::_NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_NV12;
-        nvenc!(
-            self.api,
-            self.sessao,
-            nvEncCreateInputBuffer(self.sessao, &raw mut entrada)
-        )?;
-        self.entrada = entrada.inputBuffer;
+    /// Cria as [`VAGAS`] (buffers de entrada e saída e, no modo assíncrono, o evento
+    /// registrado no driver). Cada vaga entra na lista logo que nasce, para o `Drop`
+    /// liberar o que já existir se algo falhar no meio.
+    fn criar_vagas(&mut self) -> Result<(), ErroNvenc> {
+        for _ in 0..VAGAS {
+            self.vagas.push(Vaga {
+                entrada: ptr::null_mut(),
+                saida: ptr::null_mut(),
+                evento: None,
+                evento_registrado: false,
+                numero: 0,
+                tempo_copia: Duration::ZERO,
+                enviado_em: Instant::now(),
+            });
+            let indice = self.vagas.len().saturating_sub(1);
 
-        let mut saida: nv::NV_ENC_CREATE_BITSTREAM_BUFFER = zerada();
-        saida.version = nv::NV_ENC_CREATE_BITSTREAM_BUFFER_VER;
-        nvenc!(
-            self.api,
-            self.sessao,
-            nvEncCreateBitstreamBuffer(self.sessao, &raw mut saida)
-        )?;
-        self.saida = saida.bitstreamBuffer;
+            let mut entrada: nv::NV_ENC_CREATE_INPUT_BUFFER = zerada();
+            entrada.version = nv::NV_ENC_CREATE_INPUT_BUFFER_VER;
+            entrada.width = self.configuracao.largura;
+            entrada.height = self.configuracao.altura;
+            entrada.bufferFmt = nv::_NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_NV12;
+            nvenc!(
+                self.api,
+                self.sessao,
+                nvEncCreateInputBuffer(self.sessao, &raw mut entrada)
+            )?;
+            self.vaga(indice)?.entrada = entrada.inputBuffer;
+
+            let mut saida: nv::NV_ENC_CREATE_BITSTREAM_BUFFER = zerada();
+            saida.version = nv::NV_ENC_CREATE_BITSTREAM_BUFFER_VER;
+            nvenc!(
+                self.api,
+                self.sessao,
+                nvEncCreateBitstreamBuffer(self.sessao, &raw mut saida)
+            )?;
+            self.vaga(indice)?.saida = saida.bitstreamBuffer;
+
+            if self.assincrono {
+                let evento = Evento::new()?;
+                let handle = evento.0;
+                self.vaga(indice)?.evento = Some(evento);
+                let mut registro: nv::NV_ENC_EVENT_PARAMS = zerada();
+                registro.version = nv::NV_ENC_EVENT_PARAMS_VER;
+                registro.completionEvent = handle.0;
+                nvenc!(
+                    self.api,
+                    self.sessao,
+                    nvEncRegisterAsyncEvent(self.sessao, &raw mut registro)
+                )?;
+                self.vaga(indice)?.evento_registrado = true;
+            }
+        }
         Ok(())
     }
 
-    /// Codifica um quadro. `forcar_chave` pede um quadro-chave agora.
-    ///
-    /// Devolve `None` se o driver pediu mais quadros antes de entregar (não deve
-    /// acontecer sem B-frames, mas a API permite).
+    fn vaga(&mut self, indice: usize) -> Result<&mut Vaga, ErroNvenc> {
+        self.vagas.get_mut(indice).ok_or(ErroNvenc::Tamanho)
+    }
+
+    /// Entrega um quadro à GPU e volta sem esperar a codificação. `numero` volta junto
+    /// com o quadro codificado; `forcar_chave` pede um quadro-chave agora.
     ///
     /// # Errors
     ///
-    /// [`ErroNvenc`] se o quadro tiver outro tamanho ou o NVENC falhar.
-    pub fn codificar(
+    /// [`ErroNvenc::FilaCheia`] se as [`VAGAS`] estiverem ocupadas (chame
+    /// [`receber`](Self::receber) antes), [`ErroNvenc::Tamanho`] se o quadro tiver
+    /// outro tamanho, ou a falha do NVENC.
+    pub fn enviar(
         &mut self,
         quadro: &QuadroNv12,
+        numero: u64,
         carimbo_us: u64,
         forcar_chave: bool,
-    ) -> Result<Option<QuadroCodificado>, ErroNvenc> {
+    ) -> Result<(), ErroNvenc> {
         let largura = usize::try_from(self.configuracao.largura).map_err(|_| ErroNvenc::Tamanho)?;
         let altura = usize::try_from(self.configuracao.altura).map_err(|_| ErroNvenc::Tamanho)?;
         if quadro.largura != largura || quadro.altura != altura {
             return Err(ErroNvenc::Tamanho);
         }
+        if self.em_andamento >= VAGAS {
+            return Err(ErroNvenc::FilaCheia);
+        }
+        let indice = self.proxima;
+        let vaga = self.vagas.get(indice).ok_or(ErroNvenc::Tamanho)?;
+        let (entrada, saida) = (vaga.entrada, vaga.saida);
+        let evento = vaga.evento.as_ref().map_or(ptr::null_mut(), |e| e.0.0);
 
-        let inicio_copia = std::time::Instant::now();
-        let pitch = self.copiar_entrada(quadro)?;
+        let inicio_copia = Instant::now();
+        let pitch = self.copiar_entrada(entrada, quadro)?;
         let tempo_copia = inicio_copia.elapsed();
-        let inicio_gpu = std::time::Instant::now();
+        let enviado_em = Instant::now();
 
         let mut imagem: nv::NV_ENC_PIC_PARAMS = zerada();
         imagem.version = nv::NV_ENC_PIC_PARAMS_VER;
         imagem.inputWidth = self.configuracao.largura;
         imagem.inputHeight = self.configuracao.altura;
         imagem.inputPitch = pitch;
-        imagem.inputBuffer = self.entrada;
-        imagem.outputBitstream = self.saida;
+        imagem.inputBuffer = entrada;
+        imagem.outputBitstream = saida;
+        imagem.completionEvent = evento;
         imagem.bufferFmt = nv::_NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_NV12;
         imagem.pictureStruct = nv::_NV_ENC_PIC_STRUCT_NV_ENC_PIC_STRUCT_FRAME;
         imagem.inputTimeStamp = carimbo_us;
@@ -447,24 +674,83 @@ impl EncoderNvenc {
             .api
             .nvEncEncodePicture
             .ok_or(ErroNvenc::FuncaoAusente("nvEncEncodePicture"))?;
-        // SAFETY: sessão aberta, buffers criados por esta sessão, struct viva na chamada.
+        // SAFETY: sessão aberta, buffers e evento desta sessão, struct viva na chamada.
         let status = unsafe { funcao(self.sessao, &raw mut imagem) };
         if status == nv::_NVENCSTATUS_NV_ENC_ERR_NEED_MORE_INPUT {
-            return Ok(None);
+            // Só acontece com B-frames, que estão desligados. Se acontecer, a saída
+            // deste quadro viria depois, fora de ordem com as vagas: melhor parar.
+            return Err(ErroNvenc::Chamada {
+                etapa: "nvEncEncodePicture",
+                codigo: status,
+                detalhe: "o driver segurou o quadro (B-frames deveriam estar desligados)".into(),
+            });
         }
         verificar(&self.api, self.sessao, status, "nvEncEncodePicture")?;
 
-        let mut codificado = self.ler_saida()?;
-        codificado.tempo_copia = tempo_copia;
-        codificado.tempo_gpu = inicio_gpu.elapsed();
+        let vaga = self.vaga(indice)?;
+        vaga.numero = numero;
+        vaga.tempo_copia = tempo_copia;
+        vaga.enviado_em = enviado_em;
+        self.proxima = avancar(indice);
+        self.em_andamento = self.em_andamento.saturating_add(1);
+        Ok(())
+    }
+
+    /// Devolve o quadro mais antigo se a GPU terminar até `prazo`. `None` se não há
+    /// quadro na GPU ou se o prazo chegou antes (o quadro continua lá).
+    ///
+    /// # Errors
+    ///
+    /// Falha do NVENC ou do Windows, ou [`ErroNvenc::GpuNaoRespondeu`].
+    pub fn receber_ate(&mut self, prazo: Instant) -> Result<Option<QuadroCodificado>, ErroNvenc> {
+        self.receber_com(Some(prazo))
+    }
+
+    /// Espera o quadro mais antigo (no máximo [`ESPERA_MAXIMA`]). `None` se não há
+    /// quadro na GPU.
+    ///
+    /// # Errors
+    ///
+    /// Falha do NVENC ou do Windows, ou [`ErroNvenc::GpuNaoRespondeu`].
+    pub fn receber(&mut self) -> Result<Option<QuadroCodificado>, ErroNvenc> {
+        self.receber_com(None)
+    }
+
+    fn receber_com(
+        &mut self,
+        prazo: Option<Instant>,
+    ) -> Result<Option<QuadroCodificado>, ErroNvenc> {
+        if self.em_andamento == 0 {
+            return Ok(None);
+        }
+        let indice = self.mais_antiga;
+        let vaga = self.vagas.get(indice).ok_or(ErroNvenc::Tamanho)?;
+        let saida = vaga.saida;
+        // No modo síncrono não há evento: a leitura da saída já espera a GPU.
+        if let Some(evento) = vaga.evento.as_ref().map(|e| e.0) {
+            if !esperar(evento, self.temporizador.as_ref(), prazo)? {
+                return Ok(None);
+            }
+        }
+        let mut codificado = self.ler_saida(saida)?;
+        let vaga = self.vagas.get(indice).ok_or(ErroNvenc::Tamanho)?;
+        codificado.numero = vaga.numero;
+        codificado.tempo_copia = vaga.tempo_copia;
+        codificado.tempo_gpu = vaga.enviado_em.elapsed();
+        self.mais_antiga = avancar(indice);
+        self.em_andamento = self.em_andamento.saturating_sub(1);
         Ok(Some(codificado))
     }
 
-    /// Copia o quadro para o buffer de entrada e devolve o pitch usado.
-    fn copiar_entrada(&mut self, quadro: &QuadroNv12) -> Result<u32, ErroNvenc> {
+    /// Copia o quadro para um buffer de entrada e devolve o pitch usado.
+    fn copiar_entrada(
+        &mut self,
+        entrada: nv::NV_ENC_INPUT_PTR,
+        quadro: &QuadroNv12,
+    ) -> Result<u32, ErroNvenc> {
         let mut trava: nv::NV_ENC_LOCK_INPUT_BUFFER = zerada();
         trava.version = nv::NV_ENC_LOCK_INPUT_BUFFER_VER;
-        trava.inputBuffer = self.entrada;
+        trava.inputBuffer = entrada;
         nvenc!(
             self.api,
             self.sessao,
@@ -477,16 +763,16 @@ impl EncoderNvenc {
         nvenc!(
             self.api,
             self.sessao,
-            nvEncUnlockInputBuffer(self.sessao, self.entrada)
+            nvEncUnlockInputBuffer(self.sessao, entrada)
         )?;
         resultado.map(|()| trava.pitch)
     }
 
-    /// Trava o buffer de saída, copia os bytes do quadro e destrava.
-    fn ler_saida(&mut self) -> Result<QuadroCodificado, ErroNvenc> {
+    /// Trava um buffer de saída, copia os bytes do quadro e destrava.
+    fn ler_saida(&mut self, saida: nv::NV_ENC_OUTPUT_PTR) -> Result<QuadroCodificado, ErroNvenc> {
         let mut trava: nv::NV_ENC_LOCK_BITSTREAM = zerada();
         trava.version = nv::NV_ENC_LOCK_BITSTREAM_VER;
-        trava.outputBitstream = self.saida;
+        trava.outputBitstream = saida;
         nvenc!(
             self.api,
             self.sessao,
@@ -507,20 +793,79 @@ impl EncoderNvenc {
             Some(bytes.to_vec())
         };
         let tipo = trava.pictureType;
+        let carimbo_us = trava.outputTimeStamp;
 
         nvenc!(
             self.api,
             self.sessao,
-            nvEncUnlockBitstream(self.sessao, self.saida)
+            nvEncUnlockBitstream(self.sessao, saida)
         )?;
         let dados = dados.ok_or(ErroNvenc::Tamanho)?;
         Ok(QuadroCodificado {
             dados,
             quadro_chave: tipo == nv::_NV_ENC_PIC_TYPE_NV_ENC_PIC_TYPE_IDR
                 || tipo == nv::_NV_ENC_PIC_TYPE_NV_ENC_PIC_TYPE_I,
-            tempo_copia: core::time::Duration::ZERO,
-            tempo_gpu: core::time::Duration::ZERO,
+            numero: 0,
+            carimbo_us,
+            tempo_copia: Duration::ZERO,
+            tempo_gpu: Duration::ZERO,
         })
+    }
+}
+
+/// Espera o evento de um quadro. Com `prazo`, desiste quando ele chega e devolve
+/// `false`; sem prazo, espera até [`ESPERA_MAXIMA`].
+fn esperar(
+    evento: HANDLE,
+    temporizador: Option<&Temporizador>,
+    prazo: Option<Instant>,
+) -> Result<bool, ErroNvenc> {
+    let limite = Instant::now()
+        .checked_add(ESPERA_MAXIMA)
+        .ok_or(ErroNvenc::GpuNaoRespondeu)?;
+    loop {
+        let agora = Instant::now();
+        let resto = em_ms(limite.saturating_duration_since(agora));
+        let resultado = match (prazo, temporizador) {
+            // Prazo vencido: só olha se já terminou, sem esperar.
+            (Some(p), _) if p <= agora => {
+                // SAFETY: evento vivo, registrado nesta sessão.
+                let r = unsafe { WaitForSingleObject(evento, 0) };
+                return interpretar(r).map(|pronto| pronto == Some(true));
+            }
+            (Some(p), Some(temporizador)) => {
+                temporizador.armar(p.saturating_duration_since(agora))?;
+                // SAFETY: os dois handles estão vivos durante a espera.
+                let r = unsafe { WaitForMultipleObjects(&[evento, temporizador.0], false, resto) };
+                temporizador.desarmar();
+                r
+            }
+            // Sem prazo (ou sem temporizador, o que não acontece no assíncrono).
+            _ => {
+                // SAFETY: evento vivo, registrado nesta sessão.
+                unsafe { WaitForSingleObject(evento, resto) }
+            }
+        };
+        match interpretar(resultado)? {
+            Some(true) => return Ok(true),
+            // O temporizador tocou: volta ao começo, que confere o relógio.
+            Some(false) => {}
+            None => return Err(ErroNvenc::GpuNaoRespondeu),
+        }
+    }
+}
+
+/// Resultado de uma espera: `Some(true)` = o evento do quadro (primeiro handle),
+/// `Some(false)` = o temporizador (segundo handle), `None` = tempo esgotado.
+fn interpretar(resultado: WAIT_EVENT) -> Result<Option<bool>, ErroNvenc> {
+    if resultado == WAIT_OBJECT_0 {
+        Ok(Some(true))
+    } else if resultado.0 == WAIT_OBJECT_0.0.saturating_add(1) {
+        Ok(Some(false))
+    } else if resultado == WAIT_TIMEOUT {
+        Ok(None)
+    } else {
+        Err(ErroNvenc::Windows(windows::core::Error::from_thread()))
     }
 }
 
@@ -560,21 +905,40 @@ fn copiar_nv12(quadro: &QuadroNv12, destino: *mut u8, pitch: u32) -> Result<(), 
 
 impl Drop for EncoderNvenc {
     fn drop(&mut self) {
-        // Ordem do SDK: buffers, depois a sessão. Erros aqui são ignorados: não há o
-        // que fazer além de seguir liberando o resto.
+        // Ordem do SDK: esperar a GPU, tirar os eventos, liberar os buffers e então a
+        // sessão. Erros aqui são ignorados: não há o que fazer além de seguir liberando.
         if self.sessao.is_null() {
             return;
         }
-        if !self.entrada.is_null() {
-            if let Some(destruir) = self.api.nvEncDestroyInputBuffer {
-                // SAFETY: buffer criado por esta sessão, destruído uma única vez.
-                let _ = unsafe { destruir(self.sessao, self.entrada) };
+        // Quadros ainda na GPU: espera cada um (no máximo ESPERA_MAXIMA) para o driver
+        // não escrever num buffer já destruído.
+        while self.em_andamento > 0 && matches!(self.receber(), Ok(Some(_))) {}
+        for vaga in &mut self.vagas {
+            if let (true, Some(evento), Some(tirar)) = (
+                vaga.evento_registrado,
+                vaga.evento.as_ref(),
+                self.api.nvEncUnregisterAsyncEvent,
+            ) {
+                let mut registro: nv::NV_ENC_EVENT_PARAMS = zerada();
+                registro.version = nv::NV_ENC_EVENT_PARAMS_VER;
+                registro.completionEvent = evento.0.0;
+                // SAFETY: evento registrado nesta sessão, tirado uma única vez.
+                let _ = unsafe { tirar(self.sessao, &raw mut registro) };
+                vaga.evento_registrado = false;
             }
-        }
-        if !self.saida.is_null() {
-            if let Some(destruir) = self.api.nvEncDestroyBitstreamBuffer {
-                // SAFETY: buffer criado por esta sessão, destruído uma única vez.
-                let _ = unsafe { destruir(self.sessao, self.saida) };
+            if !vaga.entrada.is_null() {
+                if let Some(destruir) = self.api.nvEncDestroyInputBuffer {
+                    // SAFETY: buffer criado por esta sessão, destruído uma única vez.
+                    let _ = unsafe { destruir(self.sessao, vaga.entrada) };
+                }
+                vaga.entrada = ptr::null_mut();
+            }
+            if !vaga.saida.is_null() {
+                if let Some(destruir) = self.api.nvEncDestroyBitstreamBuffer {
+                    // SAFETY: buffer criado por esta sessão, destruído uma única vez.
+                    let _ = unsafe { destruir(self.sessao, vaga.saida) };
+                }
+                vaga.saida = ptr::null_mut();
             }
         }
         if let Some(destruir) = self.api.nvEncDestroyEncoder {
@@ -582,5 +946,79 @@ impl Drop for EncoderNvenc {
             let _ = unsafe { destruir(self.sessao) };
         }
         self.sessao = ptr::null_mut();
+        // Os eventos (dentro de `vagas`) e o temporizador fecham quando os campos caem.
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn vagas_dao_a_volta() {
+        let mut vaga = 0;
+        let mut vistas = Vec::new();
+        for _ in 0..(VAGAS * 2) {
+            vistas.push(vaga);
+            vaga = avancar(vaga);
+        }
+        let esperado: Vec<usize> = (0..VAGAS).chain(0..VAGAS).collect();
+        assert_eq!(vistas, esperado);
+    }
+
+    #[test]
+    fn milissegundos_arredondam_para_cima() {
+        assert_eq!(em_ms(Duration::ZERO), 0);
+        assert_eq!(em_ms(Duration::from_micros(1)), 1);
+        assert_eq!(em_ms(Duration::from_millis(5)), 5);
+        assert_eq!(em_ms(Duration::from_secs(u64::MAX)), u32::MAX);
+    }
+
+    // As esperas abaixo usam eventos do Windows de verdade, sem precisar de GPU.
+
+    #[test]
+    fn prazo_chega_antes_do_quadro() -> Result<(), ErroNvenc> {
+        let evento = Evento::new()?;
+        let temporizador = Temporizador::new()?;
+        let inicio = Instant::now();
+        let prazo = inicio + Duration::from_millis(5);
+        assert!(!esperar(evento.0, Some(&temporizador), Some(prazo))?);
+        let passou = inicio.elapsed();
+        assert!(
+            passou >= Duration::from_millis(5),
+            "acordou cedo: {passou:?}"
+        );
+        assert!(
+            passou < Duration::from_millis(500),
+            "acordou tarde: {passou:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn quadro_pronto_volta_na_hora() -> Result<(), ErroNvenc> {
+        let evento = Evento::new()?;
+        let temporizador = Temporizador::new()?;
+        // SAFETY: evento vivo, criado acima.
+        unsafe { windows::Win32::System::Threading::SetEvent(evento.0) }
+            .map_err(ErroNvenc::Windows)?;
+        let prazo = Instant::now() + Duration::from_secs(1);
+        assert!(esperar(evento.0, Some(&temporizador), Some(prazo))?);
+        // Reinício automático: o sinal foi consumido.
+        assert!(!esperar(
+            evento.0,
+            Some(&temporizador),
+            Some(Instant::now())
+        )?);
+        Ok(())
+    }
+
+    #[test]
+    fn prazo_vencido_so_confere() -> Result<(), ErroNvenc> {
+        let evento = Evento::new()?;
+        let antes = Instant::now();
+        assert!(!esperar(evento.0, None, Some(antes))?);
+        assert!(antes.elapsed() < Duration::from_millis(500));
+        Ok(())
     }
 }

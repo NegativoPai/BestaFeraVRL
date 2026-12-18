@@ -7,7 +7,7 @@
 mod nvenc;
 
 #[cfg(windows)]
-pub use nvenc::EncoderNvenc;
+pub use nvenc::{EncoderNvenc, VAGAS};
 
 /// Codec de vídeo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,8 +49,13 @@ pub struct QuadroCodificado {
     pub dados: Vec<u8>,
     /// `true` se é quadro-chave (IDR).
     pub quadro_chave: bool,
+    /// Número que o quadro recebeu ao ser enviado (os quadros saem em ordem).
+    pub numero: u64,
+    /// Carimbo de tempo do quadro, em microssegundos (o mesmo do envio).
+    pub carimbo_us: u64,
     /// Tempo para copiar a imagem para o buffer de entrada do encoder.
     pub tempo_copia: core::time::Duration,
-    /// Tempo da GPU: codificar e esperar os bytes ficarem prontos.
+    /// Tempo da GPU: de entregar o quadro até os bytes ficarem prontos (inclui a
+    /// espera atrás de outros quadros, se a GPU estiver atrasada).
     pub tempo_gpu: core::time::Duration,
 }

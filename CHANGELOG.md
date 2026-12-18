@@ -7,7 +7,7 @@
 **Base**
 - Workspace em Rust com a versão fixada e regras rígidas para o código: sem `unsafe`, e o programa não pode cair com dados vindos da rede.
 - Formato dos pacotes de vídeo entre o PC e o óculos: cada quadro é cortado em pacotes de até 1200 bytes e remontado no óculos, aceitando pacotes fora de ordem, repetidos ou perdidos, sem nunca esperar por quadro atrasado e com limite de memória.
-- Servidor no PC (fase 1): gera uma imagem de teste animada, codifica em H.264 ou HEVC na placa NVIDIA (NVENC, driver 531.61 ou mais novo) com ajustes de baixa latência e manda pela rede local. Endereço da internet é recusado.
+- Servidor no PC (fase 1): gera uma imagem de teste animada, codifica em H.264 ou HEVC na placa NVIDIA (NVENC, driver 531.61 ou mais novo) com ajustes de baixa latência e manda pela rede local. Endereço da internet é recusado. O encoder trabalha no modo assíncrono: até 3 quadros na GPU ao mesmo tempo, cada um mandado assim que fica pronto, então um quadro mais lento não derruba o fps (o relatório mostra "fila cheia" quando a GPU não deu conta).
 - Receptor de teste: faz o papel do óculos no próprio PC, grava o vídeo, confere se cada quadro-chave veio com os parâmetros e, no Windows, salva um quadro em PNG usando o decodificador do próprio Windows (sem instalar programa; HEVC precisa da Extensão de Vídeo HEVC da Microsoft Store). `ferramentas\TESTAR VIDEO.bat` roda os dois juntos. Mostra quanto tempo cada etapa leva (gerar a imagem, copiar, GPU) e, com `detalhe`, usa uma imagem com ruído para a taxa de bits chegar ao valor pedido.
 
 **Projeto**
