@@ -1,9 +1,9 @@
-//! OpenXR: abre a sessão e cria a tela plana onde o vídeo aparece.
+//! OpenXR: abre a sessão e cria a superfície onde o vídeo aparece.
 //!
-//! A tela é uma superfície Android criada pelo próprio OpenXR
-//! (`XR_KHR_android_surface_swapchain`): o decodificador desenha nela e o
-//! compositor do óculos a mostra como uma camada plana (quad), sem o app copiar
-//! nem desenhar nada.
+//! A superfície é criada pelo próprio OpenXR (`XR_KHR_android_surface_swapchain`):
+//! o decodificador desenha nela e o compositor do óculos a mostra, sem o app copiar
+//! nem desenhar nada. Com a pose de cada quadro vinda do PC, ela vai numa camada de
+//! projeção (cada metade num olho); sem a pose, numa camada plana (quad).
 
 // Chamadas em C para o OpenXR e o JNI do Android; o `unsafe` fica só aqui e cada
 // bloco diz por que é seguro.

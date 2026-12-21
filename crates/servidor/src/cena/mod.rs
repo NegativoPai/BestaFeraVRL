@@ -170,6 +170,32 @@ pub fn visoes_fixas(largura_olho: u32, altura: u32) -> [Visao; 2] {
     [olho(-IPD_PADRAO_M / 2.0), olho(IPD_PADRAO_M / 2.0)]
 }
 
+/// Visões dos dois olhos a partir da pose mandada pelo óculos.
+///
+/// O óculos mede no espaço "LOCAL" do OpenXR, com a origem na altura dos olhos de
+/// quando o app abriu; a sala tem o chão em y = 0. Por isso a posição sobe
+/// [`ALTURA_OLHOS_M`]. Orientação e campo de visão passam como vieram (o protocolo
+/// já recusou números impossíveis).
+#[must_use]
+pub fn visoes_da_pose(visoes: &bestafera_protocolo::controle::Visoes) -> [Visao; 2] {
+    visoes.map(|olho| {
+        let [x, y, z] = olho.posicao;
+        let [esquerda, direita, cima, baixo] = olho.fov;
+        Visao {
+            pose: Pose {
+                orientacao: olho.orientacao,
+                posicao: [x, y + ALTURA_OLHOS_M, z],
+            },
+            fov: Fov {
+                esquerda,
+                direita,
+                cima,
+                baixo,
+            },
+        }
+    })
+}
+
 /// Monta o bloco de constantes para as duas visões.
 #[must_use]
 pub fn constantes(
@@ -252,6 +278,23 @@ mod testes {
         // Largura zero não divide por zero.
         let [z, _] = visoes_fixas(0, 100);
         assert!(z.fov.cima.is_finite());
+    }
+
+    #[test]
+    fn pose_do_oculos_vira_visao_na_sala() {
+        use bestafera_protocolo::controle::Olho;
+        let olho = |x: f32| Olho {
+            orientacao: [0.0, 0.0, 0.0, 1.0],
+            posicao: [x, -0.1, 0.2],
+            fov: [-0.9, 0.8, 0.85, -0.95],
+        };
+        let [e, d] = visoes_da_pose(&[olho(-0.03), olho(0.03)]);
+        assert!(perto(e.pose.posicao[1], ALTURA_OLHOS_M - 0.1));
+        assert!(perto(d.pose.posicao[0], 0.03) && perto(d.pose.posicao[2], 0.2));
+        assert_eq!(
+            (e.fov.esquerda, e.fov.direita, e.fov.cima, e.fov.baixo),
+            (-0.9, 0.8, 0.85, -0.95)
+        );
     }
 
     #[test]

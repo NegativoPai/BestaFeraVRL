@@ -11,6 +11,12 @@
 //! - [`Mensagem::PedirChave`] (óculos → PC): um quadro sumiu e a tela está parada
 //!   esperando um quadro-chave; o PC manda um na hora em vez de esperar o próximo
 //!   da sequência normal (até 1 s).
+//! - [`Mensagem::Pose`] (óculos → PC): onde os dois olhos estão e o campo de visão
+//!   de cada um, uma vez por quadro do óculos. O PC desenha a próxima imagem dessa
+//!   posição.
+//! - [`Mensagem::VisaoQuadro`] (PC → óculos): de que posição um quadro de vídeo foi
+//!   desenhado, mandada logo antes das fatias dele. O óculos mostra o quadro com
+//!   essa posição e o compositor corrige o que a cabeça andou desde então.
 //!
 //! Formato (big-endian, tamanho exato por tipo; qualquer outro tamanho é recusado):
 //!
@@ -18,10 +24,19 @@
 //! |-------|----------|--------------------------------------------------|
 //! | 0..2  | mágico   | `"BV"`, o mesmo do vídeo                         |
 //! | 2     | versão   | [`VERSAO`]                                       |
-//! | 3     | tipo     | 2 = ping, 3 = pong, 4 = tempos, 5 = pedir chave  |
+//! | 3     | tipo     | 2 = ping, 3 = pong, 4 = tempos, 5 = pedir chave, |
+//! |       |          | 6 = pose, 7 = visão do quadro                    |
 //! | 4..   | campos   | ping/pong: 4 B sequência + 8 B hora do PC (µs)   |
 //! |       |          | tempos: veja [`TemposQuadro`] (4 + 8 + 5 × 4 B)  |
 //! |       |          | pedir chave: 4 B id do último quadro recebido    |
+//! |       |          | pose: 4 B sequência + [`Visoes`] (88 B)          |
+//! |       |          | visão do quadro: 4 B id do quadro + [`Visoes`]   |
+//!
+//! [`Visoes`] são dois olhos, cada um com 11 números `f32` (IEEE 754, big-endian):
+//! orientação (x, y, z, w), posição (x, y, z, em metros) e os ângulos do campo de
+//! visão (esquerda, direita, cima, baixo, em radianos, como no OpenXR). Número
+//! não finito, quaternion longe de unitário, posição a mais de [`ALCANCE_M`] ou
+//! campo de visão impossível são recusados.
 //!
 //! Como no vídeo, ler nunca entra em pânico e não aloca memória.
 
@@ -35,6 +50,10 @@ const TIPO_PONG: u8 = 3;
 const TIPO_TEMPOS: u8 = 4;
 /// Código do tipo pedir quadro-chave no byte 3.
 const TIPO_PEDIR_CHAVE: u8 = 5;
+/// Código do tipo pose no byte 3.
+const TIPO_POSE: u8 = 6;
+/// Código do tipo visão do quadro no byte 3.
+const TIPO_VISAO_QUADRO: u8 = 7;
 
 /// Bytes do começo comum (mágico, versão, tipo).
 const INICIO: usize = 4;
@@ -47,6 +66,23 @@ pub const TAMANHO_TEMPOS: usize = INICIO + 4 + 8 + 5 * 4;
 
 /// Tamanho exato de um pedido de quadro-chave, em bytes.
 pub const TAMANHO_PEDIR_CHAVE: usize = INICIO + 4;
+
+/// Bytes de um olho: 11 números `f32`.
+const TAMANHO_OLHO: usize = 11 * 4;
+
+/// Tamanho exato de uma pose ou de uma visão do quadro, em bytes.
+pub const TAMANHO_VISOES: usize = INICIO + 4 + 2 * TAMANHO_OLHO;
+
+/// Maior mensagem de controle, em bytes (para dimensionar o buffer de leitura).
+pub const TAMANHO_MAXIMO: usize = TAMANHO_VISOES;
+
+/// Distância máxima aceita da origem do espaço do óculos, em metros. O espaço é o
+/// "LOCAL" do OpenXR (origem onde a cabeça estava ao abrir); ninguém anda 100 m.
+pub const ALCANCE_M: f32 = 100.0;
+
+/// Maior ângulo aceito de cada borda do campo de visão, em radianos (89°). A
+/// tangente de 90° é infinita.
+pub const ANGULO_MAXIMO: f32 = 1.553_343;
 
 /// Valor de [`TemposQuadro::exibir_us`] quando o óculos não sabe estimar a exibição.
 pub const DESCONHECIDO: u32 = u32::MAX;
@@ -84,8 +120,43 @@ pub struct TemposQuadro {
     pub retido_us: u32,
 }
 
+/// Posição e campo de visão de um olho, no espaço do óculos (convenções do
+/// OpenXR: +X direita, +Y cima, -Z frente).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Olho {
+    /// Orientação como quaternion (x, y, z, w), unitário.
+    pub orientacao: [f32; 4],
+    /// Posição em metros.
+    pub posicao: [f32; 3],
+    /// Ângulos das bordas em radianos: esquerda, direita, cima, baixo (esquerda e
+    /// baixo negativos quando a borda fica para a esquerda ou para baixo).
+    pub fov: [f32; 4],
+}
+
+impl Olho {
+    /// `true` se os números fazem sentido (veja o começo do módulo).
+    #[must_use]
+    pub fn valido(&self) -> bool {
+        let numeros = self.orientacao.iter().chain(&self.posicao).chain(&self.fov);
+        if !numeros.clone().all(|n| n.is_finite()) {
+            return false;
+        }
+        let norma2: f32 = self.orientacao.iter().map(|n| n * n).sum();
+        let distancia2: f32 = self.posicao.iter().map(|n| n * n).sum();
+        let [esquerda, direita, cima, baixo] = self.fov;
+        (0.9..=1.1).contains(&norma2)
+            && distancia2 <= ALCANCE_M * ALCANCE_M
+            && self.fov.iter().all(|a| a.abs() <= ANGULO_MAXIMO)
+            && esquerda < direita
+            && baixo < cima
+    }
+}
+
+/// Os dois olhos: 0 = esquerdo, 1 = direito.
+pub type Visoes = [Olho; 2];
+
 /// Uma mensagem de medição já conferida.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mensagem {
     /// PC → óculos.
     Ping(Ping),
@@ -96,6 +167,21 @@ pub enum Mensagem {
     /// Óculos → PC: mande um quadro-chave agora. Leva o id do último quadro que
     /// chegou ao óculos (só para o registro; o PC não depende dele).
     PedirChave(u32),
+    /// Óculos → PC: posição atual dos olhos. A sequência só cresce; o PC ignora
+    /// pose mais velha que a última que usou.
+    Pose {
+        /// Contador do óculos.
+        sequencia: u32,
+        /// Os dois olhos.
+        visoes: Visoes,
+    },
+    /// PC → óculos: de que posição o quadro `id_quadro` foi desenhado.
+    VisaoQuadro {
+        /// Identificador do quadro (o mesmo do vídeo).
+        id_quadro: u32,
+        /// Os dois olhos.
+        visoes: Visoes,
+    },
 }
 
 /// `true` se o datagrama tem o começo de uma mensagem de medição (e não de vídeo).
@@ -106,7 +192,18 @@ pub enum Mensagem {
 pub fn e_controle(datagrama: &[u8]) -> bool {
     matches!(
         datagrama,
-        [m0, m1, VERSAO, TIPO_PING | TIPO_PONG | TIPO_TEMPOS | TIPO_PEDIR_CHAVE, ..] if [*m0, *m1] == MAGICO
+        [
+            m0,
+            m1,
+            VERSAO,
+            TIPO_PING
+                | TIPO_PONG
+                | TIPO_TEMPOS
+                | TIPO_PEDIR_CHAVE
+                | TIPO_POSE
+                | TIPO_VISAO_QUADRO,
+            ..
+        ] if [*m0, *m1] == MAGICO
     )
 }
 
@@ -126,6 +223,14 @@ impl Mensagem {
             TIPO_PEDIR_CHAVE => {
                 let id: &[u8; 4] = resto.try_into().ok()?;
                 Some(Self::PedirChave(u32::from_be_bytes(*id)))
+            }
+            TIPO_POSE => {
+                let (sequencia, visoes) = ler_visoes(resto)?;
+                Some(Self::Pose { sequencia, visoes })
+            }
+            TIPO_VISAO_QUADRO => {
+                let (id_quadro, visoes) = ler_visoes(resto)?;
+                Some(Self::VisaoQuadro { id_quadro, visoes })
             }
             _ => None,
         }
@@ -164,8 +269,50 @@ impl Mensagem {
                 saida.extend_from_slice(&[VERSAO, TIPO_PEDIR_CHAVE]);
                 saida.extend_from_slice(&id.to_be_bytes());
             }
+            Self::Pose { sequencia, visoes } => {
+                saida.extend_from_slice(&[VERSAO, TIPO_POSE]);
+                escrever_visoes(*sequencia, visoes, saida);
+            }
+            Self::VisaoQuadro { id_quadro, visoes } => {
+                saida.extend_from_slice(&[VERSAO, TIPO_VISAO_QUADRO]);
+                escrever_visoes(*id_quadro, visoes, saida);
+            }
         }
     }
+}
+
+fn escrever_visoes(numero: u32, visoes: &Visoes, saida: &mut Vec<u8>) {
+    saida.extend_from_slice(&numero.to_be_bytes());
+    for olho in visoes {
+        for valor in olho.orientacao.iter().chain(&olho.posicao).chain(&olho.fov) {
+            saida.extend_from_slice(&valor.to_be_bytes());
+        }
+    }
+}
+
+fn ler_visoes(resto: &[u8]) -> Option<(u32, Visoes)> {
+    let campos: &[u8; TAMANHO_VISOES - INICIO] = resto.try_into().ok()?;
+    let (numero, resto) = campos.split_first_chunk::<4>()?;
+    let mut valores = [0f32; 22];
+    for (valor, bytes) in valores.iter_mut().zip(resto.chunks_exact(4)) {
+        let bytes: [u8; 4] = bytes.try_into().ok()?;
+        *valor = f32::from_be_bytes(bytes);
+    }
+    let olho = |v: &[f32; 11]| {
+        let [qx, qy, qz, qw, px, py, pz, fe, fd, fc, fb] = *v;
+        Olho {
+            orientacao: [qx, qy, qz, qw],
+            posicao: [px, py, pz],
+            fov: [fe, fd, fc, fb],
+        }
+    };
+    let (esquerdo, direito) = valores.split_first_chunk::<11>()?;
+    let direito: &[f32; 11] = direito.try_into().ok()?;
+    let visoes = [olho(esquerdo), olho(direito)];
+    visoes
+        .iter()
+        .all(Olho::valido)
+        .then_some((u32::from_be_bytes(*numero), visoes))
 }
 
 fn ler_ping(resto: &[u8]) -> Option<Ping> {
@@ -235,6 +382,15 @@ mod testes {
         }
     }
 
+    fn visoes() -> Visoes {
+        let olho = |x: f32| Olho {
+            orientacao: [0.0, 0.258_819, 0.0, 0.965_926],
+            posicao: [x, 0.1, -0.02],
+            fov: [-0.94, 0.80, 0.84, -0.91],
+        };
+        [olho(-0.0315), olho(0.0315)]
+    }
+
     fn bytes(m: &Mensagem) -> Vec<u8> {
         let mut saida = vec![9, 9, 9];
         m.escrever(&mut saida);
@@ -252,13 +408,23 @@ mod testes {
             Mensagem::Pong(ping),
             Mensagem::Tempos(tempos()),
             Mensagem::PedirChave(u32::MAX),
+            Mensagem::Pose {
+                sequencia: 41,
+                visoes: visoes(),
+            },
+            Mensagem::VisaoQuadro {
+                id_quadro: 0xFFFF_FFFF,
+                visoes: visoes(),
+            },
         ] {
             let b = bytes(&m);
             let esperado = match m {
                 Mensagem::Tempos(_) => TAMANHO_TEMPOS,
                 Mensagem::PedirChave(_) => TAMANHO_PEDIR_CHAVE,
                 Mensagem::Ping(_) | Mensagem::Pong(_) => TAMANHO_PING,
+                Mensagem::Pose { .. } | Mensagem::VisaoQuadro { .. } => TAMANHO_VISOES,
             };
+            assert!(b.len() <= TAMANHO_MAXIMO);
             assert_eq!(b.len(), esperado);
             assert!(e_controle(&b));
             assert_eq!(Mensagem::ler(&b), Some(m));
@@ -274,6 +440,10 @@ mod testes {
             }),
             Mensagem::Tempos(tempos()),
             Mensagem::PedirChave(3),
+            Mensagem::Pose {
+                sequencia: 1,
+                visoes: visoes(),
+            },
         ] {
             let b = bytes(&m);
             assert_eq!(Mensagem::ler(&b[..b.len() - 1]), None);
@@ -288,7 +458,7 @@ mod testes {
     #[test]
     fn recusa_cabecalho_errado() {
         let base = bytes(&Mensagem::Tempos(tempos()));
-        for (posicao, valor) in [(0, b'X'), (2, 9), (3, 1), (3, 6)] {
+        for (posicao, valor) in [(0, b'X'), (2, 9), (3, 1), (3, 8)] {
             let mut b = base.clone();
             b[posicao] = valor;
             assert_eq!(Mensagem::ler(&b), None, "byte {posicao}");
@@ -327,6 +497,32 @@ mod testes {
         // ...e controle não passa como vídeo.
         let t = bytes(&Mensagem::Tempos(tempos()));
         assert_eq!(Cabecalho::ler(&t), Err(ErroPacote::TipoDesconhecido(4)));
+    }
+
+    #[test]
+    fn recusa_visao_impossivel() {
+        type Estragar = fn(&mut Olho);
+        let estragos: [Estragar; 8] = [
+            |o| o.orientacao[0] = f32::NAN,
+            |o| o.posicao[2] = f32::INFINITY,
+            |o| o.orientacao = [0.0, 0.0, 0.0, 0.0],
+            |o| o.orientacao = [0.0, 0.0, 0.0, 2.0],
+            |o| o.posicao = [0.0, 0.0, -101.0],
+            |o| o.fov[0] = -1.6,
+            |o| o.fov = [0.5, -0.5, 0.8, -0.8],
+            |o| o.fov = [-0.5, 0.5, -0.8, 0.8],
+        ];
+        for (n, estragar) in estragos.iter().enumerate() {
+            for olho in 0..2 {
+                let mut v = visoes();
+                estragar(&mut v[olho]);
+                let b = bytes(&Mensagem::VisaoQuadro {
+                    id_quadro: 1,
+                    visoes: v,
+                });
+                assert_eq!(Mensagem::ler(&b), None, "estrago {n}, olho {olho}");
+            }
+        }
     }
 
     #[test]

@@ -19,13 +19,21 @@
 //!
 //! Quando um quadro some, pede um quadro-chave ao PC na hora ([`pedido`]).
 //!
-//! Só [`chegada`], [`exibicao`], [`pedido`], [`portao`] e [`tela`] existem fora do Android, para
-//! os testes rodarem no CI.
+//! A tela acompanha a cabeça ([`poses`]): o óculos manda ao PC a posição dos dois
+//! olhos a cada quadro, o PC desenha dessa posição e diz de onde cada quadro foi
+//! desenhado; o óculos mostra cada metade da imagem no olho certo (camada de
+//! projeção do OpenXR) e o compositor corrige o que a cabeça girou nesse meio
+//! tempo. Sem essa informação (PC com a imagem de teste antiga), volta para a
+//! tela plana.
+//!
+//! Só [`chegada`], [`exibicao`], [`pedido`], [`portao`], [`poses`] e [`tela`] existem
+//! fora do Android, para os testes rodarem no CI.
 
 pub mod chegada;
 pub mod exibicao;
 pub mod pedido;
 pub mod portao;
+pub mod poses;
 pub mod tela;
 
 #[cfg(target_os = "android")]
