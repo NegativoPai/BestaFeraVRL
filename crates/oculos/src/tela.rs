@@ -1,4 +1,5 @@
-//! Tamanho e posição da tela plana onde o vídeo aparece.
+//! Tamanho do vídeo e posição da tela plana, usada quando o PC não manda a pose
+//! de cada quadro (imagem de teste antiga).
 //!
 //! Fase 1: a tela fica parada no espaço, na frente de onde a cabeça estava quando o
 //! app abriu (espaço "LOCAL" do OpenXR). Se ela ficar torta ou atrás, segurar o

@@ -4,6 +4,9 @@
 //! fatia com o protocolo e manda por UDP para o óculos (ou para o `bestafera-receptor-teste`).
 //! A imagem padrão é uma sala 3D desenhada na placa (módulo [`cena`]) e entregue ao
 //! NVENC sem passar pela CPU; `--cena padrao` volta às barras feitas na CPU.
+//! Com o app do óculos aberto, a sala é desenhada da posição da cabeça que o óculos
+//! manda (módulo [`pose`]), e cada quadro sai junto com a posição de onde foi
+//! desenhado, para o óculos corrigir o que a cabeça andou até a exibição.
 //! Mostra a cada segundo quantos quadros saíram, a taxa real e o tempo de codificação.
 //! Com o app do óculos, mostra também a latência de ponta a ponta separada por etapa
 //! (módulo [`latencia`]): o óculos devolve os tempos de cada quadro e responde a pings.
@@ -21,6 +24,8 @@ mod encoder;
 mod latencia;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod padrao;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod pose;
 
 use std::process::ExitCode;
 
@@ -80,7 +85,7 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
             let largura_olho = opcoes.largura / 2;
             Fonte::Sala {
                 cena: cena::d3d::Cena::new(encoder.dispositivo()).map_err(|e| e.to_string())?,
-                visoes: cena::visoes_fixas(largura_olho, opcoes.altura),
+                visoes_fixas: cena::visoes_fixas(largura_olho, opcoes.altura),
                 largura_olho,
             }
         }
@@ -113,11 +118,16 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
     // O óculos pede quadro-chave quando um quadro some; a thread da medição recebe
     // o pedido e o laço do vídeo atende, com limite de frequência.
     let pedido_chave = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // A mesma thread recebe a pose da cabeça; o laço do vídeo desenha da mais nova.
+    let pose = std::sync::Arc::new(std::sync::Mutex::new(pose::UltimaPose::new()));
     let _medicao = Medicao::iniciar(
         &socket,
         inicio,
-        std::sync::Arc::clone(&medidor),
-        std::sync::Arc::clone(&pedido_chave),
+        Recebidos {
+            medidor: std::sync::Arc::clone(&medidor),
+            pedido_chave: std::sync::Arc::clone(&pedido_chave),
+            pose: std::sync::Arc::clone(&pose),
+        },
     )?;
     let mut limite_chave = chave::LimiteChave::new();
 
@@ -158,8 +168,8 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
         .and_then(|s| inicio.checked_add(Duration::from_secs(u64::from(s))));
     let mut proximo_quadro = inicio;
     let mut relatorio = Relatorio::new(inicio);
-    // Quando cada quadro na GPU começou a ser gerado e quanto levou (para o relatório).
-    let mut na_gpu: VecDeque<(u64, Instant, Duration)> = VecDeque::with_capacity(VAGAS);
+    // Quadros na GPU, na ordem em que entraram.
+    let mut na_gpu: VecDeque<NaGpu> = VecDeque::with_capacity(VAGAS);
     let mut saida = Saida {
         socket: &socket,
         inicio,
@@ -211,21 +221,26 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
             saida.relatorio.chaves_pedidas = saida.relatorio.chaves_pedidas.saturating_add(1);
         }
         let forcar_chave = numero == 0 || pedido_atendido;
-        let tempo_gerar = match &fonte {
+        let (tempo_gerar, visoes_quadro) = match &fonte {
             Fonte::Padrao { quadro, .. } => {
                 let tempo_gerar = antes.elapsed();
                 encoder
                     .enviar(quadro, numero, carimbo_us, forcar_chave)
                     .map_err(|e| e.to_string())?;
-                tempo_gerar
+                (tempo_gerar, None)
             }
             Fonte::Sala {
                 cena,
-                visoes,
+                visoes_fixas,
                 largura_olho,
             } => {
+                // Pose mais nova do óculos; sem ela (óculos fechado), a visão fixa.
+                let recebida = pose.lock().ok().and_then(|p| p.atual(Instant::now()));
+                let visoes = recebida
+                    .as_ref()
+                    .map_or(*visoes_fixas, cena::visoes_da_pose);
                 let segundos = inicio.elapsed().as_secs_f32();
-                let constantes = cena::constantes(visoes, segundos, *largura_olho, opcoes.altura);
+                let constantes = cena::constantes(&visoes, segundos, *largura_olho, opcoes.altura);
                 let alvo = encoder.alvo_livre().map_err(|e| e.to_string())?.clone();
                 cena.desenhar(&alvo, opcoes.largura, opcoes.altura, &constantes)
                     .map_err(|e| e.to_string())?;
@@ -233,10 +248,15 @@ fn rodar(opcoes: &argumentos::Opcoes) -> Result<(), String> {
                 encoder
                     .enviar_textura(numero, carimbo_us, forcar_chave)
                     .map_err(|e| e.to_string())?;
-                tempo_gerar
+                (tempo_gerar, recebida)
             }
         };
-        saida.na_gpu.push_back((numero, antes, tempo_gerar));
+        saida.na_gpu.push_back(NaGpu {
+            numero,
+            comecou: antes,
+            tempo_gerar,
+            visoes: visoes_quadro,
+        });
     }
     // Fim: manda o que ainda estava na GPU.
     while let Some(codificado) = encoder.receber().map_err(|e| e.to_string())? {
@@ -251,7 +271,8 @@ enum Fonte {
     /// Sala 3D desenhada na textura da vaga do encoder.
     Sala {
         cena: cena::d3d::Cena,
-        visoes: [cena::Visao; 2],
+        /// Usadas enquanto o óculos não manda a pose.
+        visoes_fixas: [cena::Visao; 2],
         largura_olho: u32,
     },
     /// Barras de teste em NV12 na CPU, copiadas para o encoder.
@@ -261,13 +282,24 @@ enum Fonte {
     },
 }
 
+/// Um quadro entregue ao encoder e ainda não mandado.
+#[cfg(windows)]
+struct NaGpu {
+    numero: u64,
+    /// Quando começou a ser gerado.
+    comecou: std::time::Instant,
+    tempo_gerar: std::time::Duration,
+    /// Pose do óculos de onde o quadro foi desenhado (`None` na visão fixa).
+    visoes: Option<bestafera_protocolo::controle::Visoes>,
+}
+
 /// Fatia e manda os quadros que saem do encoder, e soma no relatório.
 #[cfg(windows)]
 struct Saida<'a> {
     socket: &'a std::net::UdpSocket,
     inicio: std::time::Instant,
     medidor: &'a std::sync::Mutex<latencia::Medidor>,
-    na_gpu: &'a mut std::collections::VecDeque<(u64, std::time::Instant, std::time::Duration)>,
+    na_gpu: &'a mut std::collections::VecDeque<NaGpu>,
     relatorio: &'a mut Relatorio,
 }
 
@@ -275,7 +307,12 @@ struct Saida<'a> {
 impl Saida<'_> {
     fn entregar(&mut self, codificado: &encoder::QuadroCodificado) -> Result<(), String> {
         // Os quadros saem do encoder na ordem em que entraram; confere mesmo assim.
-        let (numero, comecou, tempo_gerar) = self
+        let NaGpu {
+            numero,
+            comecou,
+            tempo_gerar,
+            visoes,
+        } = self
             .na_gpu
             .pop_front()
             .ok_or("o encoder devolveu um quadro que não foi enviado")?;
@@ -294,6 +331,20 @@ impl Saida<'_> {
             &codificado.dados,
         )
         .map_err(|e| e.to_string())?;
+        // A pose vai antes das fatias: quando o quadro fica completo no óculos, ela
+        // já chegou (se não se perdeu; aí o óculos usa a do quadro anterior).
+        if let Some(visoes) = visoes {
+            let mut mensagem = Vec::with_capacity(bestafera_protocolo::controle::TAMANHO_VISOES);
+            bestafera_protocolo::controle::Mensagem::VisaoQuadro {
+                id_quadro: id,
+                visoes,
+            }
+            .escrever(&mut mensagem);
+            if self.socket.send(&mensagem).is_err() {
+                self.relatorio.falhas_envio = self.relatorio.falhas_envio.saturating_add(1);
+            }
+            self.relatorio.com_pose = self.relatorio.com_pose.saturating_add(1);
+        }
         for datagrama in &datagramas {
             // Erro de envio (rede caiu, receptor fechou) não derruba o servidor:
             // conta e segue; o vídeo é tempo real.
@@ -327,6 +378,8 @@ struct Relatorio {
     fila_cheia: u32,
     /// Quadros-chave forçados a pedido do óculos.
     chaves_pedidas: u32,
+    /// Quadros desenhados da pose do óculos (o resto saiu da visão fixa).
+    com_pose: u32,
 }
 
 #[cfg(windows)]
@@ -343,6 +396,7 @@ impl Relatorio {
             falhas_envio: 0,
             fila_cheia: 0,
             chaves_pedidas: 0,
+            com_pose: 0,
         }
     }
 
@@ -371,7 +425,7 @@ impl Relatorio {
         let mbps = (self.bytes as f64) * 8.0 / segundos / 1_000_000.0;
         let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0 / f64::from(self.quadros);
         println!(
-            "{:.1} qps | {mbps:.1} Mbps | ms/quadro: gerar {:.2}, copiar {:.2}, GPU {:.2}, total {:.2} | falhas de envio {} | fila cheia {} | chaves pedidas {}",
+            "{:.1} qps | {mbps:.1} Mbps | ms/quadro: gerar {:.2}, copiar {:.2}, GPU {:.2}, total {:.2} | falhas de envio {} | fila cheia {} | chaves pedidas {} | com pose {}",
             f64::from(self.quadros) / segundos,
             ms(self.gerar),
             ms(self.copia),
@@ -379,7 +433,8 @@ impl Relatorio {
             ms(self.total),
             self.falhas_envio,
             self.fila_cheia,
-            self.chaves_pedidas
+            self.chaves_pedidas,
+            self.com_pose
         );
         *self = Self::new(std::time::Instant::now());
     }
@@ -411,8 +466,7 @@ impl Medicao {
     fn iniciar(
         socket: &std::net::UdpSocket,
         inicio: std::time::Instant,
-        medidor: std::sync::Arc<std::sync::Mutex<latencia::Medidor>>,
-        pedido_chave: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        recebidos: Recebidos,
     ) -> Result<Self, String> {
         let socket = socket
             .try_clone()
@@ -425,7 +479,7 @@ impl Medicao {
         let parar_thread = std::sync::Arc::clone(&parar);
         let thread = std::thread::Builder::new()
             .name("latencia".into())
-            .spawn(move || medir(&socket, inicio, &medidor, &pedido_chave, &parar_thread))
+            .spawn(move || medir(&socket, inicio, &recebidos, &parar_thread))
             .map_err(|e| format!("não abri a medição de latência: {e}"))?;
         Ok(Self {
             parar,
@@ -445,21 +499,31 @@ impl Drop for Medicao {
     }
 }
 
+/// O que a thread da medição recebe do óculos e passa ao laço do vídeo.
+#[cfg(windows)]
+struct Recebidos {
+    medidor: std::sync::Arc<std::sync::Mutex<latencia::Medidor>>,
+    /// O óculos pediu um quadro-chave.
+    pedido_chave: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Pose mais nova da cabeça.
+    pose: std::sync::Arc<std::sync::Mutex<pose::UltimaPose>>,
+}
+
 #[cfg(windows)]
 fn medir(
     socket: &std::net::UdpSocket,
     inicio: std::time::Instant,
-    medidor: &std::sync::Mutex<latencia::Medidor>,
-    pedido_chave: &std::sync::atomic::AtomicBool,
+    recebidos: &Recebidos,
     parar: &std::sync::atomic::AtomicBool,
 ) {
-    use bestafera_protocolo::controle::{Mensagem, TAMANHO_TEMPOS};
+    use bestafera_protocolo::controle::{Mensagem, TAMANHO_MAXIMO, TAMANHO_TEMPOS};
     use std::io::ErrorKind;
     use std::time::{Duration, Instant};
 
     let depois = |a: Instant, d: Duration| a.checked_add(d).unwrap_or(a);
     // Um byte a mais que a maior mensagem: maior que isso é recusado.
-    let mut buffer = [0u8; TAMANHO_TEMPOS + 1];
+    let mut buffer = [0u8; TAMANHO_MAXIMO + 1];
+    let medidor = &*recebidos.medidor;
     let mut envio = Vec::with_capacity(TAMANHO_TEMPOS);
     let mut proximo_ping = Instant::now();
     let mut proximo_relatorio = depois(Instant::now(), Duration::from_secs(1));
@@ -497,6 +561,13 @@ fn medir(
                 let agora_us = micros_desde(inicio);
                 let mensagem = buffer.get(..tamanho).and_then(Mensagem::ler);
                 respondeu |= matches!(mensagem, Some(Mensagem::Pong(_) | Mensagem::Tempos(_)));
+                // A pose não passa pelo medidor (nem espera o lock dele).
+                if let Some(Mensagem::Pose { sequencia, visoes }) = mensagem {
+                    if let Ok(mut pose) = recebidos.pose.lock() {
+                        pose.receber(sequencia, visoes, Instant::now());
+                    }
+                    continue;
+                }
                 if let Ok(mut m) = medidor.lock() {
                     match mensagem {
                         Some(Mensagem::Pong(pong)) => {
@@ -505,11 +576,18 @@ fn medir(
                         Some(Mensagem::Tempos(tempos)) => {
                             m.tempos(&tempos, agora_us);
                         }
-                        // Ping vindo do óculos ou lixo: ignora.
                         Some(Mensagem::PedirChave(_)) => {
-                            pedido_chave.store(true, std::sync::atomic::Ordering::Relaxed);
+                            recebidos
+                                .pedido_chave
+                                .store(true, std::sync::atomic::Ordering::Relaxed);
                         }
-                        Some(Mensagem::Ping(_)) | None => {}
+                        // Mensagens que só o PC manda, ou lixo: ignora.
+                        Some(
+                            Mensagem::Ping(_)
+                            | Mensagem::VisaoQuadro { .. }
+                            | Mensagem::Pose { .. },
+                        )
+                        | None => {}
                     }
                 }
             }

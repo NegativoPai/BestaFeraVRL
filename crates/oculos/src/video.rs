@@ -11,6 +11,11 @@
 //! mensagens do mesmo tamanho ou menores que as recebidas, e limita os pongs a
 //! um a cada [`INTERVALO_PONG`] (o óculos não vira refletor de tráfego).
 //!
+//! Pose da cabeça ([`Poses`]): manda ao PC a posição dos olhos gravada pela
+//! thread do OpenXR, uma vez por quadro do óculos, só enquanto o PC atual manda
+//! vídeo. Guarda a posição de onde cada quadro foi desenhada (vinda do PC) e, quando
+//! o quadro vai para a tela, passa essa posição para a thread do OpenXR.
+//!
 //! Segurança (fase 1, ainda sem criptografia):
 //! - só aceita pacotes de endereços da rede local;
 //! - fica preso ao primeiro PC que mandar vídeo e só troca depois de
@@ -43,6 +48,7 @@ use crate::chegada::Chegada;
 use crate::exibicao::ProximaExibicao;
 use crate::pedido::Pedido;
 use crate::portao::Portao;
+use crate::poses::{Poses, VisoesDosQuadros};
 use crate::registro;
 use crate::tela::{ALTURA_VIDEO, LARGURA_VIDEO};
 
@@ -71,11 +77,12 @@ pub fn iniciar(
     janela: NativeWindow,
     parar: Arc<AtomicBool>,
     exibicao: Arc<ProximaExibicao>,
+    poses: Arc<Poses>,
 ) -> std::io::Result<JoinHandle<()>> {
     std::thread::Builder::new()
         .name("video".into())
         .spawn(move || {
-            if let Err(erro) = laco(&janela, &parar, &exibicao) {
+            if let Err(erro) = laco(&janela, &parar, &exibicao, &poses) {
                 registro::erro(&format!("vídeo parou: {erro}"));
             }
         })
@@ -87,6 +94,10 @@ struct Retorno<'a> {
     /// Endereço (IP e porta) de onde vem o vídeo do PC atual.
     destino: Option<SocketAddr>,
     exibicao: &'a ProximaExibicao,
+    /// Caixas de correio com a thread do OpenXR.
+    poses: &'a Poses,
+    /// Visões vindas do PC esperando o quadro delas aparecer.
+    visoes: VisoesDosQuadros,
     ultimo_pong: Option<Instant>,
     buffer: Vec<u8>,
 }
@@ -103,10 +114,16 @@ impl Retorno<'_> {
         }
     }
 
-    /// Responde a um ping do PC atual, respeitando o [`INTERVALO_PONG`].
-    fn responder(&mut self, datagrama: &[u8], agora: Instant, contadores: &mut Contadores) {
-        let Some(Mensagem::Ping(ping)) = Mensagem::ler(datagrama) else {
-            return;
+    /// Trata uma mensagem de controle do PC atual: responde ao ping (respeitando o
+    /// [`INTERVALO_PONG`]) e guarda a visão de um quadro. O resto é ignorado.
+    fn controle(&mut self, datagrama: &[u8], agora: Instant, contadores: &mut Contadores) {
+        let ping = match Mensagem::ler(datagrama) {
+            Some(Mensagem::Ping(ping)) => ping,
+            Some(Mensagem::VisaoQuadro { id_quadro, visoes }) => {
+                self.visoes.guardar(id_quadro, visoes);
+                return;
+            }
+            _ => return,
         };
         contadores.pings = contadores.pings.saturating_add(1);
         if self
@@ -125,6 +142,7 @@ fn laco(
     janela: &NativeWindow,
     parar: &AtomicBool,
     exibicao: &ProximaExibicao,
+    poses: &Poses,
 ) -> Result<(), String> {
     let socket = UdpSocket::bind(SocketAddr::from((
         Ipv4Addr::UNSPECIFIED,
@@ -149,9 +167,13 @@ fn laco(
         socket: &socket,
         destino: None,
         exibicao,
+        poses,
+        visoes: VisoesDosQuadros::new(),
         ultimo_pong: None,
-        buffer: Vec::with_capacity(controle::TAMANHO_TEMPOS),
+        buffer: Vec::with_capacity(controle::TAMANHO_MAXIMO),
     };
+    // Sequência da última pose da cabeça mandada ao PC.
+    let mut ultima_cabeca = None;
     // Um a mais que o máximo: datagrama grande demais chega cortado e é recusado.
     let mut buffer = vec![0u8; TAMANHO_MAX_DATAGRAMA.saturating_add(1)];
 
@@ -164,11 +186,11 @@ fn laco(
                 let livre = origem.is_none_or(|(atual, visto)| {
                     atual == ip || agora.saturating_duration_since(visto) >= SILENCIO_TROCA
                 });
-                // Ping do PC atual: responde na hora. Mensagem de medição de outro
-                // endereço, ou que não seja ping, é ignorada.
+                // Controle do PC atual: ping (responde na hora) ou visão de um
+                // quadro. Mensagem de controle de outro endereço é ignorada.
                 if controle::e_controle(datagrama) {
                     if origem.is_some_and(|(atual, _)| atual == ip) {
-                        retorno.responder(datagrama, agora, &mut contadores);
+                        retorno.controle(datagrama, agora, &mut contadores);
                     }
                 } else if !endereco_local(&ip) || !livre {
                     contadores.de_fora = contadores.de_fora.saturating_add(1);
@@ -180,6 +202,7 @@ fn laco(
                         chegada.reiniciar();
                         contadores.ultimo_id = None;
                         pedido = Pedido::new();
+                        retorno.visoes.limpar();
                     }
                     origem = Some((ip, agora));
                     retorno.destino = Some(de);
@@ -212,6 +235,14 @@ fn laco(
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
             Err(e) => return Err(format!("erro na rede: {e}")),
+        }
+        // Pose nova da cabeça: vai para o PC, só enquanto ele manda vídeo.
+        if let Some((sequencia, visoes)) = poses.cabeca_nova(ultima_cabeca) {
+            ultima_cabeca = Some(sequencia);
+            if origem.is_some_and(|(_, visto)| visto.elapsed() < SILENCIO_TROCA) {
+                retorno.mandar(&Mensagem::Pose { sequencia, visoes }, &mut contadores);
+                contadores.poses = contadores.poses.saturating_add(1);
+            }
         }
         if let Some(d) = decodificador.as_mut() {
             d.mostrar_prontos(&mut contadores, &mut retorno)?;
@@ -389,6 +420,12 @@ impl Decodificador {
                         .map_err(|e| format!("decodificador: {e}"))?;
                     contadores.mostrados = contadores.mostrados.saturating_add(1);
                     if let Some((e, decodificar)) = entrada {
+                        // Posição de onde o PC desenhou este quadro: o OpenXR mostra
+                        // a imagem com ela. Sem ela (perdida), fica a do anterior.
+                        if let Some(visoes) = retorno.visoes.tirar(e.id_quadro) {
+                            retorno.poses.gravar_na_tela(visoes, Instant::now());
+                            contadores.com_pose = contadores.com_pose.saturating_add(1);
+                        }
                         devolver_tempos(&e, decodificar, contadores, retorno);
                     }
                 }
@@ -471,6 +508,10 @@ struct Contadores {
     /// Último quadro completo, para achar os sumidos (passa de um segundo ao outro).
     ultimo_id: Option<u32>,
     falhas_retorno: u32,
+    /// Poses da cabeça mandadas ao PC.
+    poses: u32,
+    /// Quadros mostrados com a posição de onde foram desenhados.
+    com_pose: u32,
     perdidos_antes: u64,
 }
 
@@ -496,6 +537,8 @@ impl Contadores {
             sumidos: 0,
             ultimo_id: None,
             falhas_retorno: 0,
+            poses: 0,
+            com_pose: 0,
             perdidos_antes: 0,
         }
     }
@@ -523,7 +566,7 @@ impl Contadores {
                 "sem previsão".into()
             };
             registro::info(&format!(
-                "recebidos {:.1} qps | mostrados {:.1} qps | {mbps:.1} Mbps | ms/quadro: chegada {:.2}, decodificar {:.2}, até mostrar {:.2}, até a tela {exibir} | perdidos {perdidos} | sumidos {} | pulados {} | pedidos de chave {} | descartados {} | de fora {} | pings {} | pongs {} | falhas de retorno {}",
+                "recebidos {:.1} qps | mostrados {:.1} qps | {mbps:.1} Mbps | ms/quadro: chegada {:.2}, decodificar {:.2}, até mostrar {:.2}, até a tela {exibir} | perdidos {perdidos} | sumidos {} | pulados {} | pedidos de chave {} | descartados {} | de fora {} | pings {} | pongs {} | falhas de retorno {} | poses mandadas {} | mostrados com pose {}",
                 f64::from(self.recebidos) / segundos,
                 f64::from(self.mostrados) / segundos,
                 media(self.chegada, self.medidos),
@@ -536,7 +579,9 @@ impl Contadores {
                 self.de_fora,
                 self.pings,
                 self.pongs,
-                self.falhas_retorno
+                self.falhas_retorno,
+                self.poses,
+                self.com_pose
             ));
         }
         let ultimo_id = self.ultimo_id;
