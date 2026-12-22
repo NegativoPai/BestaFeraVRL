@@ -1,0 +1,148 @@
+/* Estilo da página do BestaFera VRL. Mesmas cores e medidas da logo e do app:
+   fundo grafite, destaque azul #4EA8DE. Nada vem de fora (nem fonte, nem script),
+   então quem abre a página não é rastreado por ninguém. */
+
+:root {
+  --fundo: #121418; --painel: #1a1d23; --elevado: #23272f; --borda: #2f343e; --borda-forte: #3d4350;
+  --texto: #e8eaed; --texto-fraco: #9ba3af; --texto-apagado: #868e9b;
+  --destaque: #4ea8de; --destaque-hover: #6bb9e6; --destaque-fundo: #16303f; --sobre-destaque: #0b1a24;
+  --ok: #3ecf8e; --aviso: #f2c94c;
+  --largura: 1120px;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--fundo); color: var(--texto);
+  font: 16px/1.6 "Segoe UI", Inter, system-ui, -apple-system, "Noto Sans", sans-serif; }
+
+/* Um idioma por vez: o HTML traz os dois textos e o CSS esconde o que não está escolhido.
+   Sem JavaScript a página fica em português, que é o idioma do atributo lang inicial. */
+html[data-idioma="pt"] [lang="en"], html[data-idioma="en"] [lang="pt"] { display: none !important; }
+
+a { color: var(--destaque); text-decoration: none; }
+a:hover { color: var(--destaque-hover); text-decoration: underline; }
+.conteudo { max-width: var(--largura); margin: 0 auto; padding: 0 24px; }
+
+/* topo */
+header { position: sticky; top: 0; z-index: 10; background: rgba(18, 20, 24, .92);
+  backdrop-filter: blur(6px); border-bottom: 1px solid var(--borda); }
+.barra { display: flex; align-items: center; gap: 24px; height: 64px; }
+.marca { display: flex; align-items: center; gap: 10px; color: var(--texto); font-weight: 700; letter-spacing: .5px; }
+.marca:hover { color: var(--texto); text-decoration: none; }
+.marca img { width: 36px; height: 36px; }
+.marca .nome { display: flex; flex-direction: column; line-height: 1.15; }
+.marca .nome strong { font-size: 17px; font-weight: 700; letter-spacing: 1px; }
+.marca .nome small { font-size: 11px; font-weight: 400; letter-spacing: 2.5px; color: var(--texto-apagado); }
+nav { display: flex; gap: 22px; margin-left: auto; }
+nav a { color: var(--texto-fraco); font-size: 15px; }
+nav a:hover { color: var(--texto); text-decoration: none; }
+.idiomas { display: flex; border: 1px solid var(--borda); border-radius: 6px; overflow: hidden; }
+.idiomas button { background: transparent; color: var(--texto-fraco); border: 0; padding: 6px 10px;
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.idiomas button[aria-pressed="true"] { background: var(--elevado); color: var(--texto); }
+
+/* atalho para pular o topo (aparece só ao navegar pelo teclado) */
+.pular { position: absolute; left: 12px; top: -100px; z-index: 20; background: var(--destaque);
+  color: var(--sobre-destaque); padding: 10px 16px; border-radius: 6px; font-weight: 600; }
+.pular:focus { top: 12px; color: var(--sobre-destaque); text-decoration: none; }
+main:focus { outline: none; }
+a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--destaque);
+  outline-offset: 2px; border-radius: 4px; }
+
+/* botões */
+.botao { display: inline-flex; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 6px;
+  font-weight: 600; border: 1px solid var(--borda); background: var(--elevado); color: var(--texto); }
+.botao:hover { text-decoration: none; color: var(--texto); border-color: var(--borda-forte); }
+.botao.primario { background: var(--destaque); border-color: var(--destaque); color: var(--sobre-destaque); }
+.botao.primario:hover { background: var(--destaque-hover); color: var(--sobre-destaque); }
+.icone { width: 16px; height: 16px; flex: none; }
+.com-icone { display: inline-flex; align-items: center; gap: 7px; }
+
+/* abertura */
+.abertura { padding-top: 72px; padding-bottom: 56px; text-align: center; }
+.abertura h1 { font-size: clamp(34px, 5vw, 52px); line-height: 1.1; margin: 0 0 18px; letter-spacing: -.5px; }
+.abertura h1 em { font-style: normal; color: var(--destaque); }
+.abertura p.sub { max-width: 680px; margin: 0 auto 28px; color: var(--texto-fraco); font-size: 18px; }
+.acoes { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.miudo { color: var(--texto-apagado); font-size: 14px; margin-top: 14px; }
+
+/* o aviso de que ainda não dá para baixar fica em cima, não escondido no rodapé */
+.selo { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 20px; padding: 6px 14px;
+  border-radius: 999px; border: 1px solid var(--borda-forte); background: var(--painel);
+  color: var(--texto-fraco); font-size: 14px; font-weight: 600; }
+.selo .ponto { width: 8px; height: 8px; border-radius: 50%; background: var(--aviso); flex: none; }
+
+/* desenho do caminho do vídeo */
+.desenho { display: block; width: 100%; max-width: 760px; height: auto; margin: 8px auto 0; }
+
+/* seções */
+section { padding: 64px 0; border-top: 1px solid var(--borda); scroll-margin-top: 64px; }
+h2 { font-size: 30px; line-height: 1.2; margin: 0 0 12px; }
+.intro { color: var(--texto-fraco); max-width: 720px; margin: 0 0 36px; }
+.grade { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+.grade.tres { grid-template-columns: repeat(3, 1fr); }
+.grade > * { min-width: 0; }
+.cartao { background: var(--painel); border: 1px solid var(--borda); border-radius: 8px; padding: 22px; }
+.cartao h3 { font-size: 17px; margin: 0 0 8px; }
+.cartao p { margin: 0; color: var(--texto-fraco); font-size: 15px; }
+.cartao .marcador { width: 28px; height: 3px; background: var(--destaque); border-radius: 2px; margin-bottom: 14px; }
+
+/* como funciona: passos numerados */
+ol.passos { list-style: none; padding: 0; margin: 0; counter-reset: passo;
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+ol.passos li { counter-increment: passo; background: var(--painel); border: 1px solid var(--borda);
+  border-radius: 8px; padding: 22px; color: var(--texto-fraco); font-size: 15px; }
+ol.passos li::before { content: counter(passo); display: grid; place-items: center; width: 34px; height: 34px;
+  margin-bottom: 14px; border-radius: 50%; background: var(--destaque-fundo); color: var(--destaque); font-weight: 700; }
+ol.passos strong { color: var(--texto); display: block; margin-bottom: 6px; }
+
+/* onde está: as fases, com o que já funciona e o que falta */
+ul.fases { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+ul.fases li { background: var(--painel); border: 1px solid var(--borda); border-radius: 8px;
+  padding: 18px 20px; display: grid; grid-template-columns: 112px 1fr; gap: 18px; align-items: baseline; }
+ul.fases .estado { font-size: 13px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; }
+ul.fases li.feito .estado { color: var(--ok); }
+ul.fases li.fazendo .estado { color: var(--aviso); }
+ul.fases li.depois .estado { color: var(--texto-apagado); }
+ul.fases strong { display: block; margin-bottom: 4px; }
+ul.fases p { margin: 0; color: var(--texto-fraco); font-size: 15px; }
+
+/* requisitos */
+ul.lista { padding-left: 18px; margin: 12px 0 0; color: var(--texto-fraco); }
+ul.lista li { margin: 6px 0; }
+ul.lista strong { color: var(--texto); }
+
+/* perguntas */
+details { background: var(--painel); border: 1px solid var(--borda); border-radius: 8px; margin-bottom: 10px; }
+details > summary { padding: 16px 20px; cursor: pointer; font-weight: 600; list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::after { content: "\25BE"; float: right; color: var(--texto-fraco); }
+details[open] > summary::after { content: "\25B4"; }
+details .resposta { padding: 0 20px 18px; color: var(--texto-fraco); }
+details .resposta p { margin: 0 0 10px; }
+details .resposta p:last-child { margin-bottom: 0; }
+
+/* rodapé */
+footer { border-top: 1px solid var(--borda); padding: 48px 0 32px; background: var(--painel); }
+.rodape { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 32px; }
+.rodape-marca p { color: var(--texto-fraco); font-size: 15px; margin: 14px 0 0; max-width: 340px; }
+.rodape-links { display: flex; flex-direction: column; gap: 10px; margin: 0; }
+.rodape-links h3 { font-size: 14px; margin: 0 0 4px; color: var(--texto); letter-spacing: .5px; }
+.rodape-links a { color: var(--texto-fraco); font-size: 15px; }
+.rodape-links a:hover { color: var(--destaque); }
+.rodape-base { margin-top: 36px; padding-top: 20px; border-top: 1px solid var(--borda);
+  color: var(--texto-apagado); font-size: 13px; display: grid; gap: 10px; }
+
+@media (max-width: 860px) {
+  .abertura { padding-top: 48px; }
+  .barra { flex-wrap: wrap; height: auto; padding-top: 10px; gap: 8px 16px; }
+  .idiomas { margin-left: auto; }
+  nav { order: 3; width: 100%; margin: 0; gap: 18px; overflow-x: auto; padding: 2px 0 10px; white-space: nowrap;
+    scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent);
+    mask-image: linear-gradient(90deg, #000 85%, transparent); }
+  nav::-webkit-scrollbar { display: none; }
+  section { scroll-margin-top: 104px; }
+  .grade, .grade.tres, ol.passos { grid-template-columns: 1fr; }
+  ul.fases li { grid-template-columns: 1fr; gap: 6px; }
+  .rodape { grid-template-columns: 1fr 1fr; }
+  .rodape-marca { grid-column: 1 / -1; }
+}

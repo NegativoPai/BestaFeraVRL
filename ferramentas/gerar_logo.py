@@ -27,6 +27,10 @@ from fontTools.ttLib import TTFont
 
 RAIZ = Path(__file__).resolve().parents[1]
 SAIDA = RAIZ / "assets" / "logo"
+# A página do projeto (docs/) só pode usar arquivos dentro dela, porque é isso que o GitHub Pages
+# publica. Estes dois saem daqui junto com os originais, para o site nunca ficar com uma logo velha.
+SAIDA_SITE = RAIZ / "docs" / "assets"
+COPIAS_NO_SITE = ("icone.svg",)
 
 CLARO = "#E8EAED"
 PLACA = "#2A2E35"
@@ -129,9 +133,13 @@ def main() -> None:
         "icone.svg": icone(),
         "logo.svg": logo(a.fonte_bold, a.fonte_semibold),
     }
+    SAIDA_SITE.mkdir(parents=True, exist_ok=True)
     for nome, conteudo in arquivos.items():
         (SAIDA / nome).write_text(conteudo, encoding="utf-8", newline="\n")
         print(SAIDA / nome)
+        if nome in COPIAS_NO_SITE:
+            (SAIDA_SITE / nome).write_text(conteudo, encoding="utf-8", newline="\n")
+            print(SAIDA_SITE / nome)
 
 
 if __name__ == "__main__":

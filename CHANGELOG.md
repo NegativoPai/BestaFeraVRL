@@ -17,3 +17,4 @@
 **Projeto**
 - Organização no mesmo molde do BestaFera Mod Manager: regras de contribuição, segurança e conduta em `.github/`, política de marca em `docs/`, arquitetura em `docs/ARQUITETURA.md` e mapa do código em inglês em `docs/CODE-MAP.md`.
 - Testes automáticos no Windows (onde o servidor roda) e no Linux, em todo pull request.
+- Página do projeto em `docs/` (GitHub Pages), em português e inglês: o que é, como funciona, em que pé está, requisitos e perguntas. Não carrega nada de fora (sem fonte, script ou rastreador de terceiros) e diz na primeira linha que ainda não há nada para baixar.
