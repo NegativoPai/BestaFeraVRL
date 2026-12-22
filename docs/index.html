@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-idioma="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Só os arquivos desta pasta carregam: nenhuma fonte, script ou rastreador de fora. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>BestaFera VRL</title>
+<meta name="description" content="Streaming de PCVR grátis e de código aberto: um servidor no PC manda o jogo para um app no óculos pela sua rede local. Sem conta, sem nuvem, sem telemetria.">
+<link rel="icon" href="assets/icone.svg">
+<meta property="og:title" content="BestaFera VRL">
+<meta property="og:description" content="Streaming de PCVR grátis e de código aberto, pela sua rede local. Sem conta, sem nuvem, sem telemetria.">
+<meta property="og:image" content="https://negativopai.github.io/BestaFeraVRL/assets/banner.png">
+<link rel="stylesheet" href="estilo.css">
+<script src="idioma.js" defer></script>
+</head>
+<body>
+
+<a class="pular" href="#conteudo"><span lang="pt">Pular para o conteúdo</span><span lang="en">Skip to content</span></a>
+
+<header>
+  <div class="conteudo barra">
+    <a class="marca" href="#" aria-label="Besta Fera VRL"><img src="assets/icone.svg" alt="" width="36" height="36"><span class="nome"><strong>BESTA FERA</strong> <small>VRL</small></span></a>
+    <nav>
+      <a href="#ideia"><span lang="pt">A ideia</span><span lang="en">The idea</span></a>
+      <a href="#como-funciona"><span lang="pt">Como funciona</span><span lang="en">How it works</span></a>
+      <a href="#estado"><span lang="pt">Onde está</span><span lang="en">Where it stands</span></a>
+      <a href="#requisitos"><span lang="pt">Requisitos</span><span lang="en">Requirements</span></a>
+      <a href="#perguntas"><span lang="pt">Perguntas</span><span lang="en">FAQ</span></a>
+      <a class="com-icone" href="https://github.com/NegativoPai/BestaFeraVRL"><svg class="icone" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>GitHub</a>
+    </nav>
+    <div class="idiomas" role="group" aria-label="Idioma / Language">
+      <button type="button" data-escolher="pt" aria-pressed="true">PT</button>
+      <button type="button" data-escolher="en" aria-pressed="false">EN</button>
+    </div>
+  </div>
+</header>
+
+<main id="conteudo" tabindex="-1">
+  <div class="conteudo abertura">
+    <p class="selo"><span class="ponto" aria-hidden="true"></span><span lang="pt">Em construção · ainda não tem nada para baixar</span><span lang="en">Work in progress · nothing to download yet</span></p>
+    <h1>
+      <span lang="pt">Streaming de PCVR <em>grátis e de código aberto</em>.</span><span lang="en">PC VR streaming, <em>free and open source</em>.</span>
+    </h1>
+    <p class="sub">
+      <span lang="pt">Um servidor no seu PC manda o jogo para um app no óculos pela sua rede local — e para mais ninguém.</span>
+      <span lang="en">A server on your PC sends the game to an app on the headset over your local network — and to nobody else.</span>
+    </p>
+    <div class="acoes">
+      <a class="botao primario com-icone" href="https://github.com/NegativoPai/BestaFeraVRL"><svg class="icone" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><span lang="pt">Ver o código no GitHub</span><span lang="en">See the code on GitHub</span></a>
+      <a class="botao" href="#estado"><span lang="pt">Onde o projeto está</span><span lang="en">Where the project stands</span></a>
+    </div>
+    <p class="miudo"><span lang="pt">Código aberto sob GPL-3.0-or-later. Sem ligação com a Meta.</span><span lang="en">Open source under GPL-3.0-or-later. Not affiliated with Meta.</span></p>
+
+    <svg class="desenho" viewBox="0 0 760 200" role="img" aria-labelledby="desenho-titulo">
+      <title id="desenho-titulo">Do PC ao óculos pela rede local · From the PC to the headset over the local network</title>
+      <rect x="18" y="52" width="190" height="112" rx="10" fill="#1a1d23" stroke="#2f343e"/>
+      <rect x="42" y="74" width="142" height="62" rx="5" fill="#23272f" stroke="#3d4350"/>
+      <rect x="96" y="144" width="34" height="8" rx="3" fill="#3d4350"/>
+      <text x="113" y="38" fill="#9ba3af" font-family="Segoe UI, system-ui, sans-serif" font-size="15" text-anchor="middle">PC</text>
+      <text x="113" y="112" fill="#4ea8de" font-family="Segoe UI, system-ui, sans-serif" font-size="14" text-anchor="middle">NVENC</text>
+      <g fill="none" stroke-linecap="round">
+        <path d="M232 108h120" stroke="#6b7280" stroke-width="5"/>
+        <path d="M232 88h120" stroke="#4ea8de" stroke-width="5"/>
+        <path d="M232 128h120" stroke="#6b7280" stroke-width="5"/>
+      </g>
+      <path d="M352 96l26 12-26 12z" fill="#4ea8de"/>
+      <text x="292" y="64" fill="#9ba3af" font-family="Segoe UI, system-ui, sans-serif" font-size="14" text-anchor="middle">Wi-Fi 5 GHz</text>
+      <path d="M414 72h300a28 28 0 0 1 28 28v24a28 28 0 0 1-28 28h-78l-36 26-36-26h-150a28 28 0 0 1-28-28v-24a28 28 0 0 1 28-28z" fill="#1a1d23" stroke="#2f343e"/>
+      <circle cx="505" cy="112" r="26" fill="#23272f" stroke="#3d4350"/>
+      <circle cx="623" cy="112" r="26" fill="#23272f" stroke="#3d4350"/>
+      <text x="564" y="38" fill="#9ba3af" font-family="Segoe UI, system-ui, sans-serif" font-size="15" text-anchor="middle">Quest 2</text>
+    </svg>
+  </div>
+
+  <section id="ideia">
+    <div class="conteudo">
+      <h2><span lang="pt">A ideia</span><span lang="en">The idea</span></h2>
+      <p class="intro">
+        <span lang="pt">Quatro promessas que valem para cada linha de código deste projeto. Se alguma delas for quebrada, é bug — pode abrir uma issue.</span>
+        <span lang="en">Four promises that hold for every line of code here. If any of them breaks, that is a bug — open an issue.</span>
+      </p>
+      <div class="grade">
+        <div class="cartao">
+          <div class="marcador" aria-hidden="true"></div>
+          <h3><span lang="pt">Leve e estável</span><span lang="en">Light and stable</span></h3>
+          <p><span lang="pt">Menos recurso, menos crash. Se a conexão cair, ela volta sozinha, sem derrubar o jogo junto.</span><span lang="en">Fewer features, fewer crashes. A dropped connection comes back by itself instead of taking the game down with it.</span></p>
+        </div>
+        <div class="cartao">
+          <div class="marcador" aria-hidden="true"></div>
+          <h3><span lang="pt">Grátis e sem conta</span><span lang="en">Free, no account</span></h3>
+          <p><span lang="pt">Sem login, sem assinatura, sem anúncio e sem versão "pro". O código está aberto e fica aberto.</span><span lang="en">No login, no subscription, no ads, no "pro" tier. The code is open and stays open.</span></p>
+        </div>
+        <div class="cartao">
+          <div class="marcador" aria-hidden="true"></div>
+          <h3><span lang="pt">Só rede local</span><span lang="en">Local network only</span></h3>
+          <p><span lang="pt">O PC e o óculos conversam entre si e com mais ninguém. Sem nuvem, sem servidor no meio, sem telemetria.</span><span lang="en">The PC and the headset talk to each other and nothing else. No cloud, no server in the middle, no telemetry.</span></p>
+        </div>
+        <div class="cartao">
+          <div class="marcador" aria-hidden="true"></div>
+          <h3><span lang="pt">Pareamento antes de transmitir</span><span lang="en">Pairing before streaming</span></h3>
+          <p><span lang="pt">O servidor só aceita um óculos que você aprovou no PC, e a transmissão é criptografada. Isso entra antes da primeira versão para baixar.</span><span lang="en">The server only accepts a headset you approved on the PC, and the stream is encrypted. This lands before the first downloadable release.</span></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="como-funciona">
+    <div class="conteudo">
+      <h2><span lang="pt">Como funciona</span><span lang="en">How it works</span></h2>
+      <p class="intro">
+        <span lang="pt">O jogo roda no PC, que é quem tem placa de vídeo. O óculos recebe a imagem pronta e mostra. É o mesmo caminho de sempre, feito com o mínimo de peças no meio.</span>
+        <span lang="en">The game runs on the PC, which is the machine with the graphics card. The headset receives the finished image and shows it. Same path as always, with as few parts in between as possible.</span>
+      </p>
+      <ol class="passos">
+        <li>
+          <strong><span lang="pt">O PC desenha e comprime</span><span lang="en">The PC draws and encodes</span></strong>
+          <span lang="pt">A imagem de cada olho é desenhada na placa de vídeo e comprimida ali mesmo, pelo encoder da própria GPU, sem passar pela memória do PC.</span>
+          <span lang="en">Each eye's image is drawn on the graphics card and encoded right there, by the GPU's own encoder, without a round trip through system memory.</span>
+        </li>
+        <li>
+          <strong><span lang="pt">A rede local leva</span><span lang="en">Your local network carries it</span></strong>
+          <span lang="pt">O vídeo sai em fatias pequenas pelo seu Wi-Fi de 5 GHz. Se uma fatia se perde, o óculos pede a próxima imagem completa na hora, em vez de travar.</span>
+          <span lang="en">The video leaves in small slices over your 5 GHz Wi-Fi. If a slice is lost, the headset asks for a fresh full frame right away instead of freezing.</span>
+        </li>
+        <li>
+          <strong><span lang="pt">O óculos mostra</span><span lang="en">The headset shows it</span></strong>
+          <span lang="pt">O app descomprime pelo chip do próprio óculos e entrega direto para a tela, acompanhando o movimento da sua cabeça.</span>
+          <span lang="en">The app decodes using the headset's own chip and hands the image straight to the display, following your head movement.</span>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="estado">
+    <div class="conteudo">
+      <h2><span lang="pt">Onde está</span><span lang="en">Where it stands</span></h2>
+      <p class="intro">
+        <span lang="pt">Está sendo feito às claras, um pedaço de cada vez, e testado num Quest 2 de verdade. Nada é anunciado aqui antes de funcionar no óculos.</span>
+        <span lang="en">It is being built in the open, one piece at a time, and tested on a real Quest 2. Nothing is announced here before it works on the headset.</span>
+      </p>
+      <ul class="fases">
+        <li class="feito">
+          <span class="estado"><span lang="pt">Funciona</span><span lang="en">Working</span></span>
+          <div>
+            <strong><span lang="pt">Vídeo do PC até o óculos</span><span lang="en">Video from the PC to the headset</span></strong>
+            <p><span lang="pt">Uma cena de teste desenhada na GPU chega ao Quest 2 a 72 quadros por segundo, sem perdas, com cerca de 30 ms entre desenhar e aparecer na tela (medido em Wi-Fi, numa GTX 1650).</span><span lang="en">A test scene drawn on the GPU reaches the Quest 2 at 72 frames per second, with no losses and around 30 ms between drawing and showing up on the display (measured over Wi-Fi, on a GTX 1650).</span></p>
+          </div>
+        </li>
+        <li class="fazendo">
+          <span class="estado"><span lang="pt">Em curso</span><span lang="en">In progress</span></span>
+          <div>
+            <strong><span lang="pt">A imagem acompanhar a cabeça</span><span lang="en">The image following your head</span></strong>
+            <p><span lang="pt">O óculos manda a posição da cabeça para o PC, que desenha a cena desse ponto de vista. É o que separa "um vídeo no óculos" de VR de verdade.</span><span lang="en">The headset sends head position to the PC, which draws the scene from that point of view. This is what separates "a video in the headset" from real VR.</span></p>
+          </div>
+        </li>
+        <li class="depois">
+          <span class="estado"><span lang="pt">A seguir</span><span lang="en">Next</span></span>
+          <div>
+            <strong><span lang="pt">Pareamento e criptografia</span><span lang="en">Pairing and encryption</span></strong>
+            <p><span lang="pt">Aprovar o óculos no PC uma vez e criptografar tudo o que trafega. Obrigatório antes de existir qualquer versão para baixar.</span><span lang="en">Approve the headset on the PC once, and encrypt everything that travels. Required before any downloadable release exists.</span></p>
+          </div>
+        </li>
+        <li class="depois">
+          <span class="estado"><span lang="pt">Depois</span><span lang="en">Later</span></span>
+          <div>
+            <strong><span lang="pt">Jogos de verdade</span><span lang="en">Real games</span></strong>
+            <p><span lang="pt">Aparecer como um óculos para o SteamVR, com controles e áudio, para rodar os jogos que você já tem.</span><span lang="en">Showing up as a headset to SteamVR, with controllers and audio, so the games you already own can run.</span></p>
+          </div>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="requisitos">
+    <div class="conteudo">
+      <h2><span lang="pt">Requisitos</span><span lang="en">Requirements</span></h2>
+      <p class="intro">
+        <span lang="pt">O que está sendo usado hoje para desenvolver e testar. A lista vai crescer conforme outras placas e óculos forem testados de verdade.</span>
+        <span lang="en">What is being used today to develop and test. This list grows as other cards and headsets are actually tested.</span>
+      </p>
+      <div class="grade">
+        <div class="cartao">
+          <div class="marcador" aria-hidden="true"></div>
+          <h3><span lang="pt">No PC</span><span lang="en">On the PC</span></h3>
+          <ul class="lista">
+            <li><span lang="pt"><strong>Windows</strong> em 64 bits.</span><span lang="en"><strong>Windows</strong>, 64-bit.</span></li>
+            <li><span lang="pt"><strong>Placa NVIDIA</strong> com NVENC (H.264 e HEVC). AMD e Intel entram depois.</span><span lang="en"><strong>NVIDIA card</strong> with NVENC (H.264 and HEVC). AMD and Intel come later.</span></li>
+            <li><span lang="pt">Driver NVIDIA 531.61 ou mais novo.</span><span lang="en">NVIDIA driver 531.61 or newer.</span></li>
+          </ul>
+        </div>
+        <div class="cartao">
+          <div class="marcador" aria-hidden="true"></div>
+          <h3><span lang="pt">No óculos e na rede</span><span lang="en">Headset and network</span></h3>
+          <ul class="lista">
+            <li><span lang="pt"><strong>Quest 2</strong> é o alvo de hoje; Quest 3 e 3S são previstos no mesmo app.</span><span lang="en"><strong>Quest 2</strong> is today's target; Quest 3 and 3S are planned in the same app.</span></li>
+            <li><span lang="pt">Rede local em <strong>5 GHz</strong>. PC no cabo é melhor; no Wi-Fi também funciona.</span><span lang="en">A <strong>5 GHz</strong> local network. A wired PC is better; Wi-Fi works too.</span></li>
+            <li><span lang="pt">Por enquanto, compilando o código você mesmo: ainda não há instalador nem APK pronto.</span><span lang="en">For now, by building the code yourself: there is no installer or ready-made APK yet.</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="perguntas">
+    <div class="conteudo">
+      <h2><span lang="pt">Perguntas</span><span lang="en">FAQ</span></h2>
+      <details>
+        <summary><span lang="pt">Quando vai dar para baixar?</span><span lang="en">When will there be something to download?</span></summary>
+        <div class="resposta">
+          <p><span lang="pt">Quando o pareamento e a criptografia estiverem prontos. Transmitir a tela do seu PC pela rede sem isso seria irresponsável, então não vai existir versão antes disso.</span><span lang="en">Once pairing and encryption are done. Streaming your PC screen over the network without them would be irresponsible, so no release will exist before that.</span></p>
+          <p><span lang="pt">Sem data marcada: é um projeto de uma pessoa só, feito no tempo livre.</span><span lang="en">No set date: this is a one-person project, made in spare time.</span></p>
+        </div>
+      </details>
+      <details>
+        <summary><span lang="pt">Precisa de conta ou de internet?</span><span lang="en">Does it need an account or internet?</span></summary>
+        <div class="resposta">
+          <p><span lang="pt">Não. Não existe login, nem servidor nosso no meio. O PC e o óculos se falam direto, pela sua rede. Se a internet cair, continua funcionando.</span><span lang="en">No. There is no login and no server of ours in the middle. The PC and the headset talk directly over your network. If your internet drops, it keeps working.</span></p>
+        </div>
+      </details>
+      <details>
+        <summary><span lang="pt">Vai funcionar com placa AMD ou Intel?</span><span lang="en">Will it work with AMD or Intel cards?</span></summary>
+        <div class="resposta">
+          <p><span lang="pt">A intenção é sim, com código próprio para cada uma. Começou pela NVIDIA porque é a placa que existe aqui para testar — prometer o que não dá para testar não ajuda ninguém.</span><span lang="en">That is the intention, with dedicated code for each. It started with NVIDIA because that is the card available here to test on — promising what cannot be tested helps nobody.</span></p>
+        </div>
+      </details>
+      <details>
+        <summary><span lang="pt">Por que mais um programa de streaming VR?</span><span lang="en">Why another VR streaming app?</span></summary>
+        <div class="resposta">
+          <p><span lang="pt">Por gosto de fazer, e por querer um que seja leve, de código aberto, sem conta e que não mande nada para fora da sua casa. Se os que já existem resolvem para você, ótimo: use-os.</span><span lang="en">For the fun of building it, and because of wanting one that is light, open source, account-free and that sends nothing outside your home. If the existing ones work for you, great: use them.</span></p>
+        </div>
+      </details>
+      <details>
+        <summary><span lang="pt">Dá para ajudar?</span><span lang="en">Can I help?</span></summary>
+        <div class="resposta">
+          <p><span lang="pt">Dá. Ler o código, apontar um erro, testar em outra placa ou em outro óculos e contar o que aconteceu já é bastante. Comece pelo <a href="https://github.com/NegativoPai/BestaFeraVRL/blob/main/.github/CONTRIBUTING.md">CONTRIBUTING</a>; falhas de segurança são relatadas em particular, como explica o <a href="https://github.com/NegativoPai/BestaFeraVRL/blob/main/.github/SECURITY.md">SECURITY</a>.</span><span lang="en">Yes. Reading the code, pointing out a mistake, testing on another card or headset and reporting what happened is plenty. Start with <a href="https://github.com/NegativoPai/BestaFeraVRL/blob/main/.github/CONTRIBUTING.md">CONTRIBUTING</a>; security problems are reported privately, as explained in <a href="https://github.com/NegativoPai/BestaFeraVRL/blob/main/.github/SECURITY.md">SECURITY</a>.</span></p>
+        </div>
+      </details>
+      <details>
+        <summary><span lang="pt">Como o projeto é feito?</span><span lang="en">How is this project made?</span></summary>
+        <div class="resposta">
+          <p><span lang="pt">O código é escrito com bastante ajuda de IA (Claude, da Anthropic). O NegativoPai conduz o projeto, toma as decisões de design e de segurança, revisa as mudanças e testa num óculos de verdade. Se algo parecer errado ou inseguro, abra uma issue: apontar o problema já é contribuir.</span><span lang="en">The code is written with heavy help from AI (Claude, by Anthropic). NegativoPai directs the project, makes the design and security decisions, reviews the changes and tests on a real headset. If something looks wrong or unsafe, open an issue: pointing it out is a contribution.</span></p>
+        </div>
+      </details>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="conteudo rodape">
+    <div class="rodape-marca">
+      <a class="marca" href="#" aria-label="Besta Fera VRL"><img src="assets/icone.svg" alt="" width="36" height="36"><span class="nome"><strong>BESTA FERA</strong> <small>VRL</small></span></a>
+      <p><span lang="pt">Streaming de PCVR grátis e de código aberto, pela sua rede local. Sem conta, sem nuvem, sem telemetria.</span><span lang="en">Free, open source PC VR streaming over your local network. No account, no cloud, no telemetry.</span></p>
+    </div>
+    <nav class="rodape-links" aria-label="Projeto">
+      <h3><span lang="pt">Projeto</span><span lang="en">Project</span></h3>
+      <a href="https://github.com/NegativoPai/BestaFeraVRL"><span lang="pt">Código-fonte</span><span lang="en">Source code</span></a>
+      <a href="https://github.com/NegativoPai/BestaFeraVRL/blob/main/docs/ARQUITETURA.md"><span lang="pt">Arquitetura</span><span lang="en">Architecture</span></a>
+      <a href="https://github.com/NegativoPai/BestaFeraVRL/blob/main/CHANGELOG.md"><span lang="pt">Novidades</span><span lang="en">Changelog</span></a>
+      <a href="https://github.com/NegativoPai/BestaFeraVRL/blob/main/docs/TRADEMARK.md"><span lang="pt">Nome e logo</span><span lang="en">Name and logo</span></a>
+    </nav>
+    <nav class="rodape-links" aria-label="Comunidade">
+      <h3><span lang="pt">Comunidade</span><span lang="en">Community</span></h3>
+      <a href="https://github.com/NegativoPai/BestaFeraVRL/issues/new?template=bug.yml"><span lang="pt">Relatar um problema</span><span lang="en">Report a problem</span></a>
+      <a href="https://github.com/NegativoPai/BestaFeraVRL/blob/main/.github/CONTRIBUTING.md"><span lang="pt">Como contribuir</span><span lang="en">Contributing</span></a>
+      <a href="https://github.com/NegativoPai/BestaFeraVRL/blob/main/.github/SECURITY.md"><span lang="pt">Segurança</span><span lang="en">Security</span></a>
+      <a href="https://github.com/NegativoPai/BestaFeraVRL/blob/main/.github/CODE_OF_CONDUCT.md"><span lang="pt">Código de conduta</span><span lang="en">Code of conduct</span></a>
+    </nav>
+  </div>
+  <div class="conteudo rodape-base">
+    <span>&copy; <span id="ano">2026</span> <a href="https://github.com/NegativoPai">NegativoPai</a> · <a href="https://github.com/NegativoPai/BestaFeraVRL/blob/main/LICENSE"><span lang="pt">Licença GPLv3 ou posterior</span><span lang="en">GPLv3-or-later License</span></a></span>
+    <span><span lang="pt">Sem ligação com a Meta. Quest é marca da Meta Platforms, Inc., e Windows é marca da Microsoft, citadas aqui só para dizer com qual óculos e com qual sistema este programa funciona.</span><span lang="en">Not affiliated with Meta. Quest is a trademark of Meta Platforms, Inc., and Windows is a trademark of Microsoft, mentioned here only to say which headset and which system this program works with.</span></span>
+  </div>
+</footer>
+
+</body>
+</html>

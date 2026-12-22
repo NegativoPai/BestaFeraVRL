@@ -8,6 +8,8 @@ Free, open source PC VR streaming, by **NegativoPai**. A server on the PC sends 
 
 > **Early days.** There is nothing to download yet. This repository is where it is being built, in the open.
 
+Project page: **[negativopai.github.io/BestaFeraVRL](https://negativopai.github.io/BestaFeraVRL/)**
+
 ## What it aims for
 
 - **Light and stable.** Fewer features, fewer crashes. A dropped connection should come back by itself, not take the game down with it.
@@ -36,6 +38,8 @@ GPL-3.0-or-later. Not affiliated with Meta. Quest is a trademark of Meta Platfor
 Streaming de PCVR grátis e de código aberto, feito pelo **NegativoPai**. Um servidor no PC manda o jogo para um app no óculos pela sua rede local. O primeiro alvo é o Quest 2.
 
 > **Começando agora.** Ainda não tem nada para baixar. É aqui que ele está sendo feito, às claras.
+
+Página do projeto: **[negativopai.github.io/BestaFeraVRL](https://negativopai.github.io/BestaFeraVRL/)**
 
 ### A ideia
 
